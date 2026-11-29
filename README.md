@@ -122,11 +122,12 @@ powershell -ExecutionPolicy Bypass -File tools\publish_upload.ps1    # attach it
 ```
 
 `publish_release.ps1` creates the release from `build\release-notes-<version>.md` and writes
-the release id to `build\release_id.txt`; the CI workflow then builds the CPU installer and
-appends it (`append_by_default: true`, so the CUDA installer already on the release is never
-deleted by the action). `publish_upload.ps1` attaches the installer of the local CUDA build
-and removes the CPU asset of the CI, so the release keeps one setup file, and it must run
-after the CI build is finished: an upload that lands first is deleted by the CI run. Both
+the release id to `build\release_id.txt`; the CI workflow then builds its CPU installer, keeps
+it as an artifact and checks the release, and never attaches it: the runner has no CUDA, and a
+300 MB CPU installer in the release makes the GPU users run on the CPU. `publish_upload.ps1`
+attaches the installer of the local CUDA build, removes a CPU asset of the same name that is
+already in the release, and refuses a `dist` that has no CUDA wheels, so the release keeps one
+setup file of 1.7 GB. Order does not matter: the CI run writes no release assets. Both scripts
 read the token from the git credential manager.
 
 ## Tests

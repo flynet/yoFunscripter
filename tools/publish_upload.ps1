@@ -1,16 +1,16 @@
-# Attach the installer of the local build to the release: the CUDA build of the machine,
-# together with its .sha256 file.
+# Attach the CUDA installer of the local build to the release, together with its .sha256 file.
 #
 #   powershell -ExecutionPolicy Bypass -File build.ps1 -Cuda
 #   powershell -ExecutionPolicy Bypass -File tools\publish_upload.ps1
 #
 # The updater reads `releases/latest` and takes the asset `YoFunscripter-Setup-<version>.exe`,
-# so exactly one setup file must be in the release: the CI workflow attaches its CPU build
-# with the same name, and that asset is removed here before the upload — GitHub answers
-# `422 already_exists` to a second asset with the name a release already has. The token is
-# taken from the git credential manager, the same one `git push` uses. A CUDA installer is
-# about 1.7 GB, so the upload is done by `curl.exe`, which streams the file: a PowerShell
-# string of that size does not fit in memory.
+# so exactly one setup file must be in the release, and it must be the CUDA build: the CI
+# workflow keeps its CPU build as an artifact only. A CPU asset of the same name that is
+# already in the release (a release built by the older workflow) is removed here before the
+# upload, because GitHub answers `422 already_exists` to a second asset with the name a
+# release already has. The token is taken from the git credential manager, the same one
+# `git push` uses. A CUDA installer is about 1.7 GB, so the upload is done by `curl.exe`,
+# which streams the file: a PowerShell string of that size does not fit in memory.
 
 param(
     [long]$ReleaseId
@@ -22,7 +22,14 @@ $creds = "protocol=https`nhost=github.com`n" | git credential fill
 $token = ($creds | Select-String "^password=").Line.Substring(9)
 if (-not $ReleaseId) { $ReleaseId = [long](Get-Content "build\release_id.txt" -Raw).Trim() }
 
-# the CI build of the same version is a CPU installer of the same name: it must be gone
+# the release must carry the CUDA build, so a CPU build of `build.ps1` without `-Cuda` is not
+# uploaded: the CUDA wheels of torch are the marker (build.ps1 checks the same marker before
+# PyInstaller runs, and a CPU build has no cudart in the frozen tree)
+if (-not (Get-ChildItem "dist\yoFunscripter\_internal\torch\lib\cudart*.dll" -ErrorAction SilentlyContinue)) {
+    throw "dist is not a CUDA build: run build.ps1 -Cuda before publishing. The release needs the 1.7 GB CUDA installer, not the 300 MB CPU one"
+}
+
+# a CPU installer of the same name (an older release built by the CI workflow) must be gone
 # first, so the upload of the CUDA build has the name free
 $release = Invoke-RestMethod `
     -Uri "https://api.github.com/repos/flynet/yoFunscripter/releases/$ReleaseId" `
@@ -31,8 +38,8 @@ foreach ($asset in $release.assets) {
     if ($asset.name -like "YoFunscripter-Setup-*") {
         Invoke-RestMethod -Method Delete -Uri $asset.url `
             -Headers @{ Authorization = "token $token" } | Out-Null
-        Write-Host "removed the CI asset $($asset.name) " +
-                   "($([math]::Round($asset.size / 1MB, 1)) MB)"
+        Write-Host ("removed the release asset $($asset.name) " +
+                    "($([math]::Round($asset.size / 1MB, 1)) MB)")
     }
 }
 

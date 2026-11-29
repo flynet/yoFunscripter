@@ -1,8 +1,11 @@
 name: Release build
 
-# The installer is built on the Windows runner and attached to the release: the updater
-# of the app reads `releases/latest` and looks for `YoFunscripter-Setup-<version>.exe`,
-# so the file name of the build is the contract (SETUP_PREFIX in constants.py).
+# The installer is built on the Windows runner as a check of the tag: the updater of the app
+# reads `releases/latest` and looks for `YoFunscripter-Setup-<version>.exe`, so the file name
+# of the build is the contract (SETUP_PREFIX in constants.py). The runner has no CUDA, so its
+# build is 300 MB of CPU wheels, and the release asset must be the CUDA build of the GPU
+# machine, 1.7 GB. The CI build is kept as an artifact and never published: its CPU wheels
+# make the GPU machine run on the CPU.
 
 on:
   release:
@@ -59,30 +62,36 @@ jobs:
           }
           Write-Host "installer: $setup"
 
-      - name: Is an installer already in the release
-        id: present
+      - name: Keep the CPU build as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          # the runner build is never a release asset, so its name says CPU and cannot be
+          # taken for the installer of the release by hand
+          name: YoFunscripter-Setup-${{ github.ref_name }}-cpu
+          path: dist/install/
+          retention-days: 30
+
+      - name: Does the release have the CUDA installer
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # The GPU machine puts its CUDA build on the release as soon as the release is
-          # created, and the updater takes exactly one `YoFunscripter-Setup-<version>.exe`,
-          # so the CPU build of the runner is not added on top of it.
+          # the release is created before this job runs, and the GPU machine uploads its CUDA
+          # build to it with tools\publish_upload.ps1. If the release has no installer, the
+          # upload was forgotten and the updater finds nothing in `releases/latest`
           $rel = Invoke-RestMethod `
               -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$env:TAG" `
               -Headers @{ Authorization = "token $env:GH_TOKEN" }
           $setup = @($rel.assets | Where-Object { $_.name -like "YoFunscripter-Setup-*.exe" })
-          "present=$($setup.Count)" | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
-
-      - name: Publish the installer and its SHA-256
-        if: steps.present.outputs.present == '0'
-        uses: softprops/action-gh-release@v2
-        with:
-          # `append_by_default: false` (the default of the action) deletes the assets that
-          # are already on the release, and that is the CUDA installer of the GPU machine:
-          # the release must keep it, so the CPU build is appended, not written over
-          append_by_default: true
-          files: |
-            dist/install/YoFunscripter-Setup-*.exe
-            dist/install/YoFunscripter-Setup-*.exe.sha256
+          if ($setup.Count -eq 0) {
+            Write-Warning "the release $env:TAG has no installer: run build.ps1 -Cuda and tools\publish_upload.ps1 on the GPU machine"
+            exit 0
+          }
+          # the CUDA build is 1.7 GB, the CPU build 300 MB: a smaller asset in the release
+          # means the CPU build of the runner got there, and the GPU machine must replace it
+          $mb = ($setup | Measure-Object -Property size -Sum).Sum / 1MB
+          Write-Host "release installer: $($setup.Count) file(s), $([math]::Round($mb, 1)) MB"
+          if ($mb -lt 1000) {
+            Write-Warning "the installer of $env:TAG is $([math]::Round($mb, 1)) MB: that is a CPU build, not the CUDA build of the GPU machine"
+          }
