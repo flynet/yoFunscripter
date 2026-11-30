@@ -109,12 +109,15 @@ try {
         $output = (& $path -hide_banner -version 2>&1)
         $code = $LASTEXITCODE
         $ErrorActionPreference = "Stop"
-        $version = @($output) | Select-Object -First 1
-        if ($code -ne 0 -or -not $version) {
+        # `$binVersion`, never `$version`: the app version comes from the git tag and is the
+        # name of the installer, and the banner of ffprobe made an installer called
+        # "YoFunscripter-Setup-ffprobe version N-129398... Copyright (c) ... .exe"
+        $binVersion = @($output) | Select-Object -First 1
+        if ($code -ne 0 -or -not $binVersion) {
             throw "$path does not start without the DLLs of the machine (exit $code): " +
                   "replace tools\ffmpeg with the static build of tools\fetch_ffmpeg.ps1"
         }
-        Write-Host "$($name): $version"
+        Write-Host "$($name): $binVersion"
     }
 } finally {
     $env:PATH = $machinePath
@@ -153,6 +156,12 @@ foreach ($name in @("ffmpeg.exe", "ffprobe.exe")) {
 Write-Host "binaries: _internal\bin\ffmpeg.exe, _internal\bin\ffprobe.exe"
 
 # --- 7. Inno Setup ----------------------------------------------------------
+# The version is the contract with the updater (SETUP_PREFIX + version), and Inno Setup
+# builds the file name of the installer from it, so a value that is not a dotted number
+# stops the build before the installer is written.
+if ($version -notmatch "^\d+(\.\d+)*$") {
+    throw "the version is not a number: '$version' (from git describe --tags)"
+}
 $iscc = Get-Command "iscc.exe" -ErrorAction SilentlyContinue
 if (-not $iscc) {
     # the per-user install created by winget without administrator rights
