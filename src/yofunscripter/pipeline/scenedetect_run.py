@@ -19,8 +19,10 @@
 
 Рез: ЧАНКИ по `max_outputs` сцен — граф `split + trim=start_frame/end_frame` по номерам
 кадров из CSV, и клип нормализуется ЗДЕСЬ, один раз: граф содержит `fps=target_fps`,
-`scale/pad/setsar` до target_width x target_height, все выходы кодируются с одинаковым
-набором (crf, gop, timescale, bframes 0, faststart, AAC 48k stereo). Склейка
+`scale/pad/setsar` до target_width x target_height, `out_range=tv` (полный диапазон
+источника -> ограниченный: иначе клип выходит `yuvj420p` и склейка его отклоняет), все
+выходы кодируются с одинаковым набором (crf, gop, timescale, bframes 0, faststart,
+AAC 48k stereo). Склейка
 (`funscript_concat.py`) читает такие клипы `-c copy` без перекодирования: перекод клипа
 при склейке = вторая полная потеря качества и ~1.0x realtime на клип.
 
@@ -72,11 +74,14 @@ End Frame = первый и последний кадр сцены (inclusive), 
 видео (замер: 5.2 с видео -> 24.9 с контейнера), плеер стоит на последнем кадре и
 «висит» до конца звука. audio: false = клипы без звука (-an).
 
-Хвост AAC-округления (энкод даёт аудио длиннее видео до 21.3 мс) срезается `-t Length/fps`
-в самом резовом процессе, а не пост-тримом: отдельный ffmpeg на каждый клип = 1623 процесса
-на 2h37m (минуты простоя и `tmp.replace` на каждый файл). `-shortest` не используем: он
-срезает ПОСЛЕДНИЙ КАДР (замер: клип 20, Length 751 -> 750 кадров). `-movflags +faststart`
-тоже стоит в резе: moov в начале файла пишется сразу, второй проход не нужен.
+Конец клипа = конец видео: аудио-ветка получает `apad` (бесконечная тишина), а выход —
+`-shortest`, поэтому аудио не может закончиться раньше видео и контейнер не выходит
+длиннее видеопотока. `-t Length/fps` не годится: у VFR `Length/fps` (средний fps)
+расходится с реальной длительностью сцены, и хвост аудио уезжает на 130-212 мс (стадия 3
+такой клип отклоняет). `-shortest` без `apad` тоже не годится: тогда аудио — самый
+короткий поток, и срезается ПОСЛЕДНИЙ КАДР (замер: клип 20, Length 751 -> 750 кадров).
+`-movflags +faststart` тоже стоит в резе: moov в начале файла пишется сразу, второй
+проход не нужен.
 
 Замер клипа, который ScriptPlayer показывал чёрным 10 с и без звука, против эталона
 video_result/result_1.mp4 (30 fps, играет): у клипа time_base 1/12800, moov в конце файла
@@ -201,7 +206,7 @@ def probe_stream(cfg: dict, path: Path, stream: str) -> dict:
     proc = bg_run([cfg["ffprobe"], "-v", "error", "-select_streams", stream,
                            "-show_entries",
                            "stream=codec_name,sample_rate,channels,time_base,nb_frames,"
-                           "duration,avg_frame_rate",
+                           "duration,avg_frame_rate,pix_fmt",
                            "-of", "default=noprint_wrappers=1", str(path)], capture_output=True)
     for line in proc.stdout.decode("utf-8", "replace").splitlines():
         if "=" in line:
@@ -360,23 +365,48 @@ def box_order(path: Path) -> list[str]:
     return types
 
 
+def format_duration_ms(cfg: dict, path: Path) -> int:
+    """Длительность контейнера в мс (`format=duration`).
+
+    Склейка меряет контейнер, а не поток: хвост аудио (клип длиннее видео) виден именно
+    здесь, и клип с ним стадия 3 отклоняет.
+    """
+    proc = bg_run([cfg["ffprobe"], "-v", "error", "-show_entries", "format=duration",
+                   "-of", "default=noprint_wrappers=1", str(path)],
+                  capture_output=True)
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("duration="):
+            try:
+                return int(round(float(line.split("=", 1)[1]) * 1000))
+            except ValueError:
+                return 0
+    return 0
+
+
 def check_clips(cfg: dict, out_paths: list[Path], target_fps: float) -> tuple[dict, list[str]]:
     """Проверка клипа по критериям эталона (video_result/result_1.mp4, играет в
-    ScriptPlayer): fps нормализации, timescale, шаг ключевых кадров, moov в начале, аудио
-    48000 stereo, неотрицательный dts. Меряются ПЕРВЫЙ и ПОСЛЕДНИЙ клип видео: все клипы
-    вышли одним процессом ffmpeg, и 2 части файла достаточно (клипы = 200-4000 кадров,
-    ffprobe на все 12789 кликов video/ = часы). Агрегат: худший kf_max_gap, худший min_dts."""
+    ScriptPlayer): fps нормализации, pix_fmt, timescale, шаг ключевых кадров, moov в
+    начале, аудио 48000 stereo, неотрицательный dts и конец контейнера по концу видео.
+
+    Меряются ПЕРВЫЙ, СРЕДНИЙ и ПОСЛЕДНИЙ клип видео: все клипы вышли одним процессом
+    ffmpeg, а ffprobe на все 12789 кликов video/ = часы. Средний нужен, потому что
+    AAC-хвост зависит от сцены (VFR): края могут быть чистыми, а середина — нет. Агрегат:
+    худший kf_max_gap, худший min_dts."""
     stats = {"kf_max_gap": 0.0, "min_dts": 0.0, "moov_first": True}
     problems = []
     fps = float(target_fps)
     gop_gap = int(cfg["gop"]) / fps
-    for path in {out_paths[0], out_paths[-1]}:
+    sample = [out_paths[0], out_paths[len(out_paths) // 2], out_paths[-1]]
+    for path in dict.fromkeys(sample):
         v = probe_stream(cfg, path, "v:0")
+        v_dur = float(v.get("duration", 0) or 0)
         rate = (v.get("avg_frame_rate") or "0/0").split("/")
         clip_fps = float(rate[0]) / float(rate[1]) if len(rate) == 2 and float(rate[1]) else 0.0
         if abs(clip_fps - fps) > 0.5:
             problems.append(f"{path.name}: fps {clip_fps} != {cfg['target_fps']} "
                             f"(граф реза нормализует клип)")
+        if v.get("pix_fmt") != "yuv420p":
+            problems.append(f"{path.name}: pix_fmt {v.get('pix_fmt')} != yuv420p")
         ts = v.get("time_base", "").split("/")[-1]
         if ts != str(cfg["timescale"]):
             problems.append(f"{path.name}: time_base 1/{ts} != 1/{cfg['timescale']}")
@@ -408,10 +438,14 @@ def check_clips(cfg: dict, out_paths: list[Path], target_fps: float) -> tuple[di
             if int(a.get("channels", 0)) != int(cfg["audio_channels"]):
                 problems.append(f"{path.name}: аудио {a.get('channels')} кан. != {cfg['audio_channels']}")
             a_dur = float(a.get("duration", 0) or 0)
-            v_dur = float(v.get("duration", 0) or 0)
-            # AAC округляет до кадра (<= 21.3 мс), -shortest срезает хвост по концу видео
-            if abs(a_dur - v_dur) > 0.05:
+            # apad + -shortest держит конец клипа по концу видео; допуск 25 мс = один
+            # AAC-кадр (21.3 мс), столько аудио может не дойти до последнего кадра
+            if abs(a_dur - v_dur) > 0.025:
                 problems.append(f"{path.name}: аудио {a_dur} с против видео {v_dur} с")
+        # контейнер == видеопоток: concat copy тянет контейнер, хвост = дыра на шве
+        tail = format_duration_ms(cfg, path) - int(round(v_dur * 1000))
+        if tail > 25:
+            problems.append(f"{path.name}: контейнер длиннее видео на {tail} мс")
     return stats, problems
 
 
@@ -441,6 +475,12 @@ def list_of(stem: str, cfg: dict) -> str:
     return cfg["list_template"].replace("$VIDEO_NAME", stem)
 
 
+# Версия резчика. Поднимать, когда меняется содержимое клипа, но НЕ параметры конфига:
+# тогда сигнатура старой версии не совпадёт, и клипы перережутся один раз сами, без
+# «Делать заново». v2: out_range=tv (был yuvj420p у full-range источников) и
+# apad + -shortest вместо -t Length/fps (был хвост аудио у VFR).
+CUT_VERSION = 2
+
 # Параметры, которые меняют bytes клипа: их сигнатура пишется в scenes_dir/<stem>-cut.sig.
 # Сменили crf/gop/timescale/audio/нормализацию в конфиге -> клипы переэнкодятся; список сцен
 # при этом не пере детектируется (детект от флагов кодирования не зависит).
@@ -451,7 +491,7 @@ SIGN_KEYS = ("crf", "preset", "profile", "gop", "bframes", "timescale", "faststa
 
 
 def signature(cfg: dict) -> str:
-    return "|".join(f"{k}={cfg[k]}" for k in SIGN_KEYS)
+    return f"cut={CUT_VERSION}|" + "|".join(f"{k}={cfg[k]}" for k in SIGN_KEYS)
 
 
 def out_name(stem: str, scene: int, cfg: dict) -> str:
@@ -589,10 +629,14 @@ def build_graph(rows: list[dict], cfg: dict, fps: float, with_audio: bool) -> st
     Граф пишется в одну строку: перевод строки ffmpeg разбирает как «trailing garbage».
     atrim считает в секундах, start/end берём из кадров / fps.
 
-    Нормализация клипа — здесь, один раз: `fps=target_fps` и `scale/pad/setsar` до
-    target_width x target_height, и склейка читает клипы `-c copy` без перекодирования.
-    Без этой строки клип выходит fps источника (23.976/25), и каждый прогон мерджа
-    переэнкодил бы весь клип.
+    Нормализация клипа — здесь, один раз: `fps=target_fps`, `scale/pad/setsar` до
+    target_width x target_height и `out_range=tv` (полный диапазон источника ->
+    ограниченный, иначе клип выходит yuvj420p), и склейка читает клипы `-c copy` без
+    перекодирования. Без этой строки клип выходит fps источника (23.976/25), и каждый
+    прогон мерджа переэнкодил бы весь клип.
+
+    Аудио-ветка кончается `apad`: выход режется `-shortest` по концу видео (out_block),
+    поэтому контейнер клипа == видеопоток и хвоста аудио нет.
     """
     head = int(cfg["head_frames"])
     tail = int(cfg["tail_frames"])
@@ -606,7 +650,7 @@ def build_graph(rows: list[dict], cfg: dict, fps: float, with_audio: bool) -> st
         conv = f",fps={target_fps}" if target_fps != fps else ""
         parts.append(f"[v{i}]trim=start_frame={start0}:end_frame={end0 + 1},"
                      f"setpts=PTS-STARTPTS{conv},"
-                     f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                     f"scale={w}:{h}:force_original_aspect_ratio=decrease:out_range=tv,"
                      f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[vo{i}]")
     if with_audio:
         parts.append(f"[0:a]asplit={n}" + "".join(f"[a{i}]" for i in range(n)))
@@ -614,7 +658,7 @@ def build_graph(rows: list[dict], cfg: dict, fps: float, with_audio: bool) -> st
             start0 = max(0, int(r["Start Frame"]) - 1 - head)
             end0 = int(r["End Frame"]) - 1 + tail
             parts.append(f"[a{i}]atrim=start={start0 / fps:.6f}:end={(end0 + 1) / fps:.6f},"
-                         f"asetpts=PTS-STARTPTS[ao{i}]")
+                         f"asetpts=PTS-STARTPTS,apad[ao{i}]")
     return ";".join(parts)
 
 
@@ -652,18 +696,22 @@ def audio_flags(cfg: dict) -> list[str]:
     return args
 
 
-def out_block(cfg: dict, codec: str, with_audio: bool, scene: int, out: Path,
-              dur: float) -> list[str]:
-    """Блок одного выхода ffmpeg: -map, флаги кодирования, -t, путь.
+def out_block(cfg: dict, codec: str, with_audio: bool, scene: int,
+              out: Path) -> list[str]:
+    """Блок одного выхода ffmpeg: -map, флаги кодирования, -shortest, путь.
 
     Ровно то, что добавляет `cut_cmd`, — длина блока решает, сколько сцен влазит в
-    командную строку. `-t Length/fps` срезает хвост AAC-округления в этом же процессе:
-    отдельный ffmpeg на каждый клип = 1623 процесса на 2h37m. `-shortest` не используем,
-    он срезает ПОСЛЕДНИЙ КАДР.
+    командную строку. Аудио-ветка графа кончается `apad`, поэтому `-shortest` режет
+    выход по концу ВИДЕО: контейнер клипа == видеопоток, хвоста аудио нет. `-t
+    Length/fps` не годится: у VFR Length/fps (средний fps) расходится с реальной
+    длительностью сцены, и хвост аудио уезжает до 212 мс — стадия 3 такой клип
+    отклоняет.
     """
     block = ["-map", f"[vo{scene}]"] + video_args(cfg, codec)
-    block += (["-map", f"[ao{scene}]"] + audio_flags(cfg)) if with_audio else ["-an"]
-    block += ["-t", f"{dur:.6f}"]
+    if with_audio:
+        block += ["-map", f"[ao{scene}]"] + audio_flags(cfg) + ["-shortest"]
+    else:
+        block += ["-an"]
     if cfg["faststart"]:
         block += ["-movflags", "+faststart"]
     block += [str(out)]
@@ -687,8 +735,7 @@ def chunk_limit(cfg: dict, codec: str, video: Path, out_dir: Path, stem: str,
             "-progress", str(work / "progress" / f"{stem}-c0000-cut.txt")]
     base = len(subprocess.list2cmdline(head))
     per = len(subprocess.list2cmdline(out_block(cfg, codec, with_audio, scene,
-                                                out_dir / out_name(stem, scene, cfg),
-                                                123.456789))) + 1
+                                                out_dir / out_name(stem, scene, cfg)))) + 1
     by_chars = (CHUNK_CHAR_BUDGET - base) // per
     by_memory = int(cfg["max_outputs"])
     if codec == "h264_nvenc":
@@ -805,7 +852,9 @@ def cut_cmd(cfg: dict, video: Path, rows: list[dict], out_paths: list[Path],
     применены plan_chunks и здесь не применяются второй раз.
 
     Аудио при audio:true режется atrim в секундах (границы от кадров / fps) и кодируется
-    AAC — копия аудио при -ss тянет звук до конца файла. Флаги timestamp/ключа совпадают
+    AAC — копия аудио при -ss тянет звук до конца файла. Конец выхода — `-shortest` по
+    концу видео (аудио-ветка графа кончается `apad`), поэтому контейнер клипа ==
+    видеопоток. Флаги timestamp/ключа совпадают
     с форматом склейки, файл которого ScriptPlayer играет: gop = шаг ключевых кадров
     (дефолт x264 = 250, то есть 10 с при 25 fps, и плеер, который открывается по
     .funscript, стоит на чёрном до ближайшего ключевого; gop 60 = ключевик каждые 2.4 с);
@@ -823,9 +872,8 @@ def cut_cmd(cfg: dict, video: Path, rows: list[dict], out_paths: list[Path],
     if seek_s is not None:
         cmd += ["-ss", f"{seek_s:.6f}"]
     cmd += ["-i", str(video), "-/filter_complex", str(graph_file)]
-    for i, (row, out) in enumerate(zip(rows, out_paths)):
-        cmd += out_block(cfg, codec, with_audio, i, out,
-                         int(row["Length (frames)"]) / fps)
+    for i, out in enumerate(out_paths):
+        cmd += out_block(cfg, codec, with_audio, i, out)
     return cmd
 
 
@@ -929,12 +977,25 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
     sig_path = scenes_dir / f"{stem}-cut.sig"
     sig = signature(cfg)
     sig_ok = sig_path.is_file() and sig_path.read_text(encoding="utf-8").strip() == sig
-    if out and len(out) == len(rows) and sig_ok and not a.force:
-        row["status"] = ST_SKIP
-        row["out_files"] = len(out)
-        row["out_mb"] = round(sum(p.stat().st_size for p in out) / 1e6, 1)
-        row["reason"] = "сцены нарезаны, параметры реза те же"
-        return row
+    out_paths = [out_dir / out_name(stem, int(r["Scene Number"]), cfg) for r in rows]
+    recut_note = ""
+    if out and len(out) == len(rows) and sig_path.is_file() and not sig_ok:
+        recut_note = "перерез: изменились параметры реза"
+    if (out and len(out) == len(rows) and sig_ok and not a.force
+            and all(p.is_file() for p in out_paths)):
+        # клипы могли выйти из старой версии (yuvj420p / хвост аудио): проверяем формат
+        # до пропуска, иначе стадия 3 отклонит их, а стадия 1 будет молча писать
+        # «пропущено», и повторный запуск ничего не изменит
+        check_problems = []
+        if not a.no_check:
+            _, check_problems = check_clips(cfg, out_paths, int(cfg["target_fps"]))
+        if not check_problems:
+            row["status"] = ST_SKIP
+            row["out_files"] = len(out)
+            row["out_mb"] = round(sum(p.stat().st_size for p in out) / 1e6, 1)
+            row["reason"] = "сцены нарезаны, параметры реза те же"
+            return row
+        recut_note = "перерез: " + "; ".join(check_problems[:2])
 
     fps, pix_fmt = probe_video(cfg, video)
     if pix_fmt not in X264_FORMATS:
@@ -943,7 +1004,6 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
         row["reason"] = f"pix_fmt {pix_fmt}: x264 умеет только 8-бит {', '.join(X264_FORMATS)}"
         return row
 
-    out_paths = [out_dir / out_name(stem, int(r["Scene Number"]), cfg) for r in rows]
     with_audio = bool(cfg["audio"]) and has_audio(cfg, video)
     codec, codec_note = pick_vcodec(cfg, int(cfg["max_outputs"]))
     # один снимок ключевых кадров на видео: чанк ищет, на какой кадр сажать -ss
@@ -1018,8 +1078,8 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
             # сигнатура пишется только после успешного реза: следующий прогон с теми же
             # параметрами пропускает рез, сменились параметры -> переэнкод
             sig_path.write_text(sig, encoding="utf-8")
-            # какой энкод реально работал (NVENC / libx264) — в лог GUI
-            row["reason"] = codec_note
+            # какой энкод реально работал (NVENC / libx264) и почему был перерез — в лог GUI
+            row["reason"] = "; ".join(x for x in (recut_note, codec_note) if x)
     return row
 
 

@@ -40,7 +40,7 @@ def test_graph_normalizes_to_the_target_format():
     w, h, fps = int(c["target_width"]), int(c["target_height"]), int(c["target_fps"])
     graph = sd.build_graph(ROWS, c, 24.0, True)
     assert f"fps={fps}" in graph            # source 24 -> target 30
-    assert f"scale={w}:{h}:force_original_aspect_ratio=decrease" in graph
+    assert f"scale={w}:{h}:force_original_aspect_ratio=decrease:out_range=tv" in graph
     assert f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2" in graph
     assert "setsar=1" in graph
 
@@ -61,7 +61,7 @@ def test_audio_trims_in_seconds_from_the_frame_numbers():
     start = max(0, 101 - 1 - head)
     end = 301 - 1 + tail + 1
     assert f"[a0]atrim=start={start / fps:.6f}:end={end / fps:.6f}" in graph
-    assert "asetpts=PTS-STARTPTS[ao0]" in graph
+    assert "asetpts=PTS-STARTPTS,apad[ao0]" in graph
 
 
 def test_graph_is_one_line():
@@ -85,11 +85,11 @@ def test_cut_cmd_is_one_process_with_all_outputs(tmp_path: Path):
         assert block[:2] == ["-c:v", "libx264"]
         assert f"[ao{i}]" in cmd
         assert f"[ao{i}]" in block                      # one audio stream per clip
-        # AAC tail trimming happens in the same process: -t Length/fps, no -shortest
+        # the audio branch ends with apad, so -shortest cuts at the video end: no AAC tail
         assert block[block.index("-c:a") + 1] == "aac"
-        assert block[block.index("-t") + 1] == f"{ROWS[i]['Length (frames)'] / 24.0:.6f}"
+        assert "-shortest" in block
+        assert "-t" not in block
         assert block[-1] == "+faststart"      # moov is written in the cut, no second pass
-        assert "-shortest" not in block
     assert cmd[-1] == str(outs[-1])
     assert cmd.count("-map") == 4
     # head/tail are applied by the chunk plan, so the graph trims the local frame numbers:
@@ -225,3 +225,14 @@ def test_nvenc_chunk_stays_under_the_session_limit(tmp_path: Path, repo_layout):
                             "h264_nvenc", True, -0.067, pts)
     assert all(len(ch.rows) <= int(c["nvenc_max_outputs"]) for ch in chunks)
     assert sum(len(ch.rows) for ch in chunks) == len(rows)
+
+
+def test_signature_carries_the_cut_version():
+    """Clips of an older cutter are recut once without «Do it again»: the signature of the
+    cut starts with the cutter version, so a changed clip format cannot be skipped."""
+    c = cfg()
+    sig = sd.signature(c)
+    assert sig.startswith(f"cut={sd.CUT_VERSION}|")
+    for key in sd.SIGN_KEYS:
+        assert f"{key}=" in sig
+    assert sd.signature({**c, "crf": int(c["crf"]) + 1}) != sig

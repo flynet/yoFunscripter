@@ -3,8 +3,9 @@
 Thin GUI-facing wrapper over the vendored `scenedetect_run` (same algorithm, same
 parameters from `configs/scenes.yaml`): scene detection by PySceneDetect as a library,
 cutting by one ffmpeg process per chunk of `max_outputs` scenes (`-ss` before `-i` on a
-keyframe of the source, frame-accurate `trim`, `-t Length/fps` and `+faststart` in the same
-process), and the clip checks against the ScriptPlayer reference.
+keyframe of the source, frame-accurate `trim`, `apad` + `-shortest` so the clip ends with
+the video, and `+faststart` in the same process), and the clip checks against the
+ScriptPlayer reference.
 
 The wrapper adds only reporting: a plan (dry) and a progress meter in seconds of source
 video, split 15% detection / 85% ffmpeg cut, so the progress bar tracks real duration.

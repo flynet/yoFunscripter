@@ -149,7 +149,8 @@ TEXTS = {
     "merge_none_selected": "Nothing is selected: {clips} clips, «Min waves» = {min_waves}. "
                             "Lower the threshold, or take clips without waves (0).",
     "merge_format": "{count} clips do not fit a merge without re-encoding. The clips must be "
-                    "cut in one format — cut them again in stage 1: {list}",
+                    "cut in one format — cut them again in stage 1 (if stage 1 says «skipped», "
+                    "enable «Do it again»): {list}",
     "merge_locked": "{path} is locked by another process (player): close it and run again.",
     "merge_selected": "Selected {kept} of {rows} clips (min waves {min_waves}, order "
                       "{sort}): {names}",

@@ -57,6 +57,7 @@ def test_a_clip_that_is_not_normalized_is_refused():
         info(width=1280, height=720),
         info(r_fps=23.976),
         info(pix_fmt="yuv420p10"),
+        info(pix_fmt="yuvj420p"),
         info(timescale=15360),
         info(acodec=None),
         info(acodec="mp3"),
@@ -68,7 +69,7 @@ def test_a_clip_that_is_not_normalized_is_refused():
     assert len(problems) == len(bad)
     assert any("h264" in p for p in problems)
     assert any("target_fps" in p for p in problems)
-    assert any("пост-трим" in p for p in problems)
+    assert any("перережьте" in p for p in problems)
 
 
 def test_a_video_without_sound_is_only_a_problem_when_the_config_wants_audio():

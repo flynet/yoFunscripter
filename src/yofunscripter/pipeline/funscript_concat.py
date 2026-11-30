@@ -189,8 +189,9 @@ def encode(clip: Path, out: Path, cfg: dict,
     out.parent.mkdir(parents=True, exist_ok=True)
     # setpts=PTS-STARTPTS: видео клипа начинается на 66 мс позже аудио (прайминг source-mp4),
     # concat copy склеивает сегменты подряд -> pts-дыра 66 мс на каждом шве (плеер подмораживает
-    # кадр), format сегмента = старт + длительность
-    vf = (f"setpts=PTS-STARTPTS,scale={w}:{h}:force_original_aspect_ratio=decrease,"
+    # кадр), format сегмента = старт + длительность. out_range=tv: полный диапазон источника
+    # -> ограниченный, иначе сегмент выходит yuvj420p и check_final его отклоняет
+    vf = (f"setpts=PTS-STARTPTS,scale={w}:{h}:force_original_aspect_ratio=decrease:out_range=tv,"
           f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}")
     cmd = [cfg["ffmpeg_bin"], "-hide_banner", "-loglevel", "error", "-y", "-i", str(clip)]
     if src["acodec"] is None:
@@ -266,7 +267,8 @@ def check_concat_inputs(infos: list[tuple[Path, dict]], cfg: dict) -> list[str]:
         if tail > 25:
             # AAC-хвост: склейка меряет контейнер, и каждый шве добавляет дыру в PTS
             problems.append(f"{name}: контейнер длиннее видео на {tail} мс "
-                            f"(пост-трим реза не отработал)")
+                            f"(хвост аудио: клип старого реза или VFR-источник — "
+                            f"перережьте стадию 1)")
     return problems
 
 
@@ -324,7 +326,7 @@ def packets_monotonic(path: Path, cfg: dict) -> tuple[bool, str]:
 def check_final(video: Path, cfg: dict, segments: int = 1) -> list[tuple[bool, str]]:
     """Финальный mp4: целевые параметры, длительность видеопотока, PTS.
 
-    Клипы обрезаны пост-тримом реза (контейнер клипа == видеопоток), concat copy тянет
+    Клипы обрезаны в резе (контейнер клипа == видеопоток: apad + -shortest), concat copy тянет
     только AAC-прайминг первого клипа (<= 21.3 мс), поэтому допуск 25 мс. Энкод сегментов
     (`funscript_video.py`, `-shortest`) добавляет округление до AAC-кадра на каждый сегмент
     (<= 21.3 мс), и хвосты складываются: допуск 25 + 22*(N-1). Клип с хвостом больше
