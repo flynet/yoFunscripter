@@ -72,27 +72,34 @@ jobs:
           path: dist/install/
           retention-days: 30
 
-      - name: Does the release have the CUDA installer
+      - name: The release must carry the CUDA installer
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # the release is created before this job runs, and the GPU machine uploads its CUDA
-          # build to it with tools\publish_upload.ps1. If the release has no installer, the
-          # upload was forgotten and the updater finds nothing in `releases/latest`
-          $rel = Invoke-RestMethod `
-              -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$env:TAG" `
-              -Headers @{ Authorization = "token $env:GH_TOKEN" }
-          $setup = @($rel.assets | Where-Object { $_.name -like "YoFunscripter-Setup-*.exe" })
-          if ($setup.Count -eq 0) {
-            Write-Warning "the release $env:TAG has no installer: run build.ps1 -Cuda and tools\publish_upload.ps1 on the GPU machine"
-            exit 0
-          }
-          # the CUDA build is 1.7 GB, the CPU build 300 MB: a smaller asset in the release
-          # means the CPU build of the runner got there, and the GPU machine must replace it
-          $mb = ($setup | Measure-Object -Property size -Sum).Sum / 1MB
-          Write-Host "release installer: $($setup.Count) file(s), $([math]::Round($mb, 1)) MB"
-          if ($mb -lt 1000) {
-            Write-Warning "the installer of $env:TAG is $([math]::Round($mb, 1)) MB: that is a CPU build, not the CUDA build of the GPU machine"
+          # Only the CUDA build of the GPU machine goes to the release: the updater takes
+          # `releases/latest` and installs whatever asset is named
+          # `YoFunscripter-Setup-<version>.exe`, and a 300 MB CPU asset would make the GPU
+          # machine track on the CPU. The runner has no CUDA, so its build stays an artifact,
+          # and this step waits for the GPU upload (`build.ps1 -Cuda` and
+          # `tools\publish_upload.ps1`) and fails the run when the release has no CUDA build.
+          # The GPU build is slower than this job, so the check polls.
+          $deadline = (Get-Date).AddMinutes(150)
+          while ($true) {
+              $rel = Invoke-RestMethod `
+                  -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$env:TAG" `
+                  -Headers @{ Authorization = "token $env:GH_TOKEN" }
+              $setup = @($rel.assets | Where-Object { $_.name -like "YoFunscripter-Setup-*.exe" })
+              $mb = ($setup | Measure-Object -Property size -Sum).Sum / 1MB
+              if ($setup.Count -eq 1 -and $mb -ge 1000) {
+                  Write-Host "release installer: the CUDA build, $([math]::Round($mb, 1)) MB"
+                  exit 0
+              }
+              if ((Get-Date) -ge $deadline) {
+                  Write-Host "::error::the release $env:TAG has no CUDA installer ($([math]::Round($mb, 1)) MB, $($setup.Count) file(s)): run build.ps1 -Cuda and tools\publish_upload.ps1 on the GPU machine"
+                  exit 1
+              }
+              Write-Host "the release has $($setup.Count) installer(s), $([math]::Round($mb, 1)) MB: waiting for the CUDA build, $([int]($deadline - (Get-Date)).TotalMinutes) min left"
+              Start-Sleep -Seconds 120
           }
