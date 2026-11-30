@@ -15,7 +15,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from yofunscripter.config.constants import APP_NAME, VERSION
-from yofunscripter.config.paths import icon_path, settings_file
+from yofunscripter.config.paths import binaries_state, icon_path, settings_file
 from yofunscripter.config.settings import load_settings, save_settings
 from yofunscripter.i18n import set_language, tr
 from yofunscripter.ui.main_window import MainWindow
@@ -63,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(settings)
     apply_theme(app, settings.theme)
     window.log(f"{tr('app_title')} {VERSION} · {settings_file()}")
+    # The bundled ffmpeg is checked once at the start: a broken installation (missing
+    # file, a shared build without its DLLs) says so in the log before the first run.
+    version, problem = binaries_state()
+    window.log(tr("binaries_broken", detail=problem) if problem
+               else tr("binaries_ok", version=version))
     # the app opens on the full screen: the log is the part of the window that grows,
     # so the room of the screen is the room of the log, and the rows of the folders keep
     # their height. Closing the log brings the window back to the size of its content

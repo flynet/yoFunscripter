@@ -24,7 +24,8 @@ carries no word **Console**. **Help** opens the issues page of this repository, 
 
 ## Requirements
 
-- Windows 10/11 x64. FFmpeg and FFprobe are bundled.
+- Windows 10/11 x64. FFmpeg and FFprobe are bundled, and the program uses only that copy:
+  the `ffmpeg` of the machine is never started, even when one is in `PATH`.
 - A YOLO model `best.pt` is bundled; another model can be picked in the settings.
 
 ## Install
@@ -80,12 +81,16 @@ powershell -ExecutionPolicy Bypass -File build.ps1        # CPU wheels
 powershell -ExecutionPolicy Bypass -File build.ps1 -Cuda  # GPU build
 ```
 
-`build.ps1` writes the version from `git describe --tags`, bundles `bin\ffmpeg.exe` and
-`bin\ffprobe.exe`, runs PyInstaller (onedir) and builds
+`build.ps1` writes the version from `git describe --tags`, takes the **static** ffmpeg and
+ffprobe of `tools\ffmpeg` (`tools\fetch_ffmpeg.ps1` downloads them when they are missing,
+and the build refuses a shared build that needs DLLs of the machine), runs PyInstaller
+(onedir, the binaries travel inside `_internal\bin`) and builds
 `dist\install\YoFunscripter-Setup-<version>.exe` with its `.sha256` file when Inno Setup 6
 is installed.
 
-Run without packaging: `run.bat`
+Run without packaging: `run.bat` (on the first run it fills `bin\` of the checkout with
+the static ffmpeg/ffprobe — from `tools\ffmpeg` when it is filled, otherwise it downloads
+them; the app never uses the `ffmpeg` of `PATH`).
 
 Selftest of the frozen build (imports the stages load at runtime, prints `OK`):
 

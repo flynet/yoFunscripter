@@ -160,6 +160,11 @@ TEXTS = {
                      "({clip_when}) — recompute the track in stage 2",
     "model_missing": "Model {path} not found: pick the model in the settings.",
 
+    # The bundled ffmpeg/ffprobe: PATH is never used, cutting is impossible without them.
+    "binaries_ok": "Video program: {version} (bundled).",
+    "binaries_broken": "The bundled video program does not start: {detail}. "
+                       "Reinstall the program: cutting is impossible without it.",
+
     # The console lines of the stages, in the language of the window.
     "status_cut": "cut",
     "status_single": "one scene",

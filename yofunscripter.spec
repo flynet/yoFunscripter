@@ -1,11 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller specification of yoFunscripter.
 
-One directory build: `dist/yoFunscripter/yoFunscripter.exe` with `_internal` and the
-bundled `bin/ffmpeg.exe`, `bin/ffprobe.exe` (copied there by `build.ps1`), the YOLO
-weights `models/best.pt` and the `configs/` of the pipeline. Torch, ultralytics, cv2 and
-scenedetect are collected whole: the tracking loop imports them at runtime, and a missing
-submodule is a window that says "no module named ...".
+One directory build: `dist/yoFunscripter/yoFunscripter.exe` with `_internal`, the static
+`bin/ffmpeg.exe` and `bin/ffprobe.exe` of `tools/ffmpeg` (inside `_internal/bin`, the
+`_MEIPASS` the app resolves), the YOLO weights `models/best.pt` and the `configs/` of the
+pipeline. Torch, ultralytics, cv2 and scenedetect are collected whole: the tracking loop
+imports them at runtime, and a missing submodule is a window that says "no module named
+...".
 """
 
 import os
@@ -31,6 +32,16 @@ for pkg in ("ultralytics", "torchvision", "scenedetect", "cv2", "numpy", "yaml",
     datas += extra_data
     binaries += extra_binaries
     hiddenimports += extra_imports
+
+# ffmpeg and ffprobe travel inside `_internal/bin`: the app resolves only the bundled
+# copy and never looks at PATH, so a machine with its own (old) ffmpeg cannot cut with it.
+# Only the two exes are shipped, therefore the build must be static: `build.ps1` puts the
+# static build of `tools\fetch_ffmpeg.ps1` there and proves it starts with an empty PATH.
+for _name in ("ffmpeg.exe", "ffprobe.exe"):
+    _path = os.path.join(app_dir, "tools", "ffmpeg", _name)
+    if not os.path.exists(_path):
+        raise SystemExit(f"{_path} is missing: run tools\\fetch_ffmpeg.ps1 (build.ps1 does it)")
+    binaries.append((_path, "bin"))
 
 # The config files and the model of the app: the pipeline resolves them through the
 # resource dir (`sys._MEIPASS`), so they are shipped inside `_internal`.

@@ -8,7 +8,7 @@ State of the project, in the order of what is left.
   (forced re-cut: 3 clips, progress 15 s = 15 s, no progress files left in the output
   folder). Real 1080p source `11 (2).mp4`: scenes of 78 / 1706 / 533 frames came out
   exactly as the scene list, `time_base 1/30000`, moov before mdat, min dts 0, checks clean.
-  The cut is one ffmpeg process per video with `filter_complex_script`: `split=N`, trim by
+  The cut is one ffmpeg process per video with `-/filter_complex <file>`: `split=N`, trim by
   frame numbers, `fps=target_fps`, `scale/pad/setsar` to the target size, AAC audio — the
   clip is normalized once, here (unit-tested; the normalized clips of a real cut have not
   been measured in this app yet). The graph and the progress file live in `work/`, the
@@ -81,11 +81,16 @@ State of the project, in the order of what is left.
 - **The packaged build**: `build.ps1` ran on this machine. PyInstaller onedir produced
   `dist\yoFunscripter\` (908 MB unpacked) with `_internal` (torch 2.15.0+cpu 373 MB with
   `torch_cpu.dll`, torchvision, ultralytics 8.4.218 with `engine/nn/trackers/cfg/data`,
-  cv2, scenedetect 0.7.3, PySide6), `bin\ffmpeg.exe` + `bin\ffprobe.exe` (copied from
-  `D:\ffmpeg\bin`), `models\best.pt`, `configs\`, `assets\icon.ico`; the .exe file
-  properties read `ProductVersion 1.0.0`, `CompanyName flynet`; Inno Setup produced
-  `dist\install\YoFunscripter-Setup-1.0.0.exe` (228 MB) with its `.sha256`, in the exact
-  case of the updater contract.
+  cv2, scenedetect 0.7.3, PySide6), the static `ffmpeg.exe` + `ffprobe.exe` of
+  `tools\ffmpeg` inside `_internal\bin`, `models\best.pt`, `configs\`, `assets\icon.ico`;
+  the .exe file properties read `ProductVersion 1.0.0`, `CompanyName flynet`; Inno Setup
+  produced `dist\install\YoFunscripter-Setup-1.0.0.exe` (228 MB) with its `.sha256`, in the
+  exact case of the updater contract.
+- The shared BtbN build (`D:\ffmpeg\bin`, ffmpeg.exe + `avcodec-*.dll`) starts only next to
+  its DLLs: shipped alone it dies on the user machine with `0xC0000135`
+  (STATUS_DLL_NOT_FOUND). `build.ps1` runs the shipped binaries with a PATH of Windows
+  only, so a shared build stops the build, and `binaries_state()` reports the same code in
+  the window.
 - The packaged window starts and shows the settings row: `dist\yoFunscripter\yoFunscripter.exe`
   runs 40 s in the offscreen platform, 92 MB of memory, `settings.json` is written to
   `%APPDATA%\YoFunscripter`; on the real (windows) platform the window opens and the Settings

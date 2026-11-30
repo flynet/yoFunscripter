@@ -102,7 +102,7 @@ from bisect import bisect_left, bisect_right
 
 from .cancel import CancelToken
 from .progress import CMD_CHAR_LIMIT, run_ffmpeg_progress
-from .paths import layout
+from .paths import layout, resolve_bins
 from .no_window import run as bg_run
 from yofunscripter.i18n import tr
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -683,7 +683,7 @@ def chunk_limit(cfg: dict, codec: str, video: Path, out_dir: Path, stem: str,
     work = layout().work_dir
     head = [cfg["ffmpeg"], "-y", "-hide_banner", "-loglevel", "error", "-nostats",
             "-reinit_filter", "0", "-ss", "12345.678901", "-i", str(video),
-            "-filter_complex_script", str(work / "scenes" / f"{stem}-c0000-graph.txt"),
+            "-/filter_complex", str(work / "scenes" / f"{stem}-c0000-graph.txt"),
             "-progress", str(work / "progress" / f"{stem}-c0000-cut.txt")]
     base = len(subprocess.list2cmdline(head))
     per = len(subprocess.list2cmdline(out_block(cfg, codec, with_audio, scene,
@@ -811,6 +811,10 @@ def cut_cmd(cfg: dict, video: Path, rows: list[dict], out_paths: list[Path],
     .funscript, стоит на чёрном до ближайшего ключевого; gop 60 = ключевик каждые 2.4 с);
     bframes 0 -> pts == dts, mp4-muxer не пишет edit list с задержкой pts-dts; timescale
     задаёт time_base; faststart = moov в начало файла.
+
+    Граф читается из файла через `-/filter_complex <file>`: `-filter_complex_script`
+    убран из ffmpeg после 9.x (сборка 2026 его уже не знает), а `-/opt` есть с 7.0 и
+    делает то же самое — значение опции берётся из файла, без лимита командной строки.
     """
     graph_file.write_text(build_graph(rows, {**cfg, "head_frames": 0, "tail_frames": 0},
                                       fps, with_audio), encoding="utf-8")
@@ -818,7 +822,7 @@ def cut_cmd(cfg: dict, video: Path, rows: list[dict], out_paths: list[Path],
            "-reinit_filter", "0"]
     if seek_s is not None:
         cmd += ["-ss", f"{seek_s:.6f}"]
-    cmd += ["-i", str(video), "-filter_complex_script", str(graph_file)]
+    cmd += ["-i", str(video), "-/filter_complex", str(graph_file)]
     for i, (row, out) in enumerate(zip(rows, out_paths)):
         cmd += out_block(cfg, codec, with_audio, i, out,
                          int(row["Length (frames)"]) / fps)
@@ -1049,12 +1053,12 @@ def main() -> None:
                    help="не мерить первый и последний клип по критериям эталона")
     a = p.parse_args()
 
-    cfg = load_config(Path(a.cfg) if a.cfg else None)
-    for tool in (cfg["ffmpeg"], cfg["ffprobe"]):
-        if not Path(tool).is_file():
-            import shutil
-            if shutil.which(tool) is None:
-                raise SystemExit(f"{tool} не найден: нужен ffmpeg (D:\\ffmpeg\\bin в PATH)")
+    # бинарники берутся из bin/ программы (checkout / _internal), PATH машины не читается
+    cfg = resolve_bins(load_config(Path(a.cfg) if a.cfg else None), ("ffmpeg", "ffprobe"))
+    for key in ("ffmpeg", "ffprobe"):
+        if not Path(cfg[key]).is_file():
+            exe = Path(cfg[key]).name
+            raise SystemExit(f"{cfg[key]} не найден: положите {exe} в bin/ программы")
 
     root = Path(a.root) if a.root else ROOT / cfg["source_dir"]
     pattern = a.pattern or cfg["pattern"]

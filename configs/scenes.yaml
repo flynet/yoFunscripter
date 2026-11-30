@@ -1,10 +1,10 @@
 # Пороги нарезки сцен. Единственный источник чисел: скрипт читает только отсюда.
 # Инструмент — PySceneDetect как python-библиотека (pip-пакет в venv/бандле сборки),
 # вызов через `scenedetect.detect` с детектором из ключа `detector`: CLI-обёртка больше не
-# нужна, `scenedetect_exe` из конфига удалён. ffmpeg/ffprobe — бандль bin/ из сборки,
-# GUI подставляет абсолютные пути; в source-checkout берётся ffmpeg из PATH.
+# нужна, `scenedetect_exe` из конфига удалён. ffmpeg/ffprobe — бандль bin/ из сборки:
+# GUI подставляет абсолютные пути, CLI берёт их из bin/ checkout, PATH машины не читается.
 
-ffmpeg: ffmpeg                  # D:\ffmpeg\bin в PATH; рез клипов делаем ffmpeg, не split-video
+ffmpeg: ffmpeg                  # рез клипов делаем ffmpeg, не split-video; имя ищется в bin/
 ffprobe: ffprobe
 
 source_dir: source             # папка видео к нарезке: пользователь выбирает её в GUI

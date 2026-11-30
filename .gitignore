@@ -15,8 +15,10 @@ scripts/
 result/
 work/
 
-# Tools downloaded by tools\fetch_ffmpeg.ps1
+# ffmpeg/ffprobe downloaded by tools\fetch_ffmpeg.ps1 (tools\ffmpeg is the source of the
+# build, bin\ is the copy a source checkout resolves)
 tools/ffmpeg/
+/bin/
 
 # Window screenshots rendered by tools\make_screenshots.py for local viewing
 assets/screenshots/

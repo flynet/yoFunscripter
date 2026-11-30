@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QLabel, QMainWindow, QMessageBox, Q
                                QVBoxLayout, QWidget)
 
 from yofunscripter.config.constants import HELP_URL, VERSION
-from yofunscripter.config.paths import app_data_root, install_layout
+from yofunscripter.config.paths import app_data_root, binaries_state, install_layout
 from yofunscripter.config.settings import Settings, save_settings
 from yofunscripter.i18n import current_language, tr
 from yofunscripter.pipeline import funscript_stage, merge_stage, scenes_stage
@@ -208,6 +208,14 @@ class MainWindow(QMainWindow):
     def _launch(self, stage: str, fn, cfg: dict, opts, source: Path, out: Path,
                 unit_key: str) -> None:
         """One run: the worker is started, the meter is opened, the buttons are locked."""
+        _, problem = binaries_state()
+        if problem:
+            # the bundled ffmpeg is the only one the stages use: a broken installation
+            # stops here with the reason, not with a cryptic ffmpeg error of the cut
+            self.log(tr("binaries_broken", detail=problem))
+            QMessageBox.critical(self, tr("app_title"),
+                                 tr("binaries_broken", detail=problem))
+            return
         if self.worker is not None and self.worker.isRunning():
             self.log(tr("one_stage"))
             QMessageBox.information(self, tr("app_title"), tr("one_stage"))

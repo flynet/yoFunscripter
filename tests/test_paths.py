@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from yofunscripter.config import paths as config_paths
 from yofunscripter.pipeline import funscript_common, paths, scenedetect_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +48,85 @@ def test_bundled_configs_are_resolved():
     assert paths.scenes_config().is_file()
     assert paths.funscript_config().is_file()
     assert paths.classes_config().is_file()
-    assert lay.ffmpeg_bin.endswith("ffmpeg.exe") or lay.ffmpeg_bin == "ffmpeg"
+    # a path of the installation, never a bare name that Windows would take from PATH
+    assert Path(lay.ffmpeg_bin).is_absolute()
+    assert Path(lay.ffmpeg_bin).name == "ffmpeg.exe"
+    assert Path(lay.ffprobe_bin).name == "ffprobe.exe"
+
+
+def _isolated_dirs(monkeypatch, tmp_path):
+    """The test decides which `bin/` of the installation exists."""
+    monkeypatch.setattr(config_paths, "resource_dir", lambda: tmp_path / "res")
+    monkeypatch.setattr(config_paths, "application_dir", lambda: tmp_path / "app")
+
+
+def test_bundled_binary_never_uses_path(tmp_path, monkeypatch):
+    """An ffmpeg of the machine in PATH is not a candidate: only the bundled copy is."""
+    fake = tmp_path / "pathdir"
+    fake.mkdir()
+    (fake / "ffmpeg.exe").write_bytes(b"")
+    monkeypatch.setenv("PATH", str(fake))
+    _isolated_dirs(monkeypatch, tmp_path)
+    assert config_paths._bundled("ffmpeg.exe") == str(tmp_path / "res" / "bin" / "ffmpeg.exe")
+
+
+def test_bundled_binary_prefers_the_resources_then_the_install(tmp_path, monkeypatch):
+    _isolated_dirs(monkeypatch, tmp_path)
+    app_bin = tmp_path / "app" / "bin"
+    app_bin.mkdir(parents=True)
+    (app_bin / "ffmpeg.exe").write_bytes(b"")
+    assert config_paths._bundled("ffmpeg.exe") == str(app_bin / "ffmpeg.exe")
+    res_bin = tmp_path / "res" / "bin"
+    res_bin.mkdir(parents=True)
+    (res_bin / "ffmpeg.exe").write_bytes(b"")
+    assert config_paths._bundled("ffmpeg.exe") == str(res_bin / "ffmpeg.exe")
+
+
+def test_binaries_state_reports_a_missing_binary(tmp_path, monkeypatch):
+    _isolated_dirs(monkeypatch, tmp_path)
+    version, problem = config_paths.binaries_state()
+    assert version == ""
+    assert problem is not None and "ffmpeg.exe" in problem
+
+
+def test_resolve_bin_never_returns_a_bare_name(tmp_path):
+    assert paths._resolve_bin(None, tmp_path, "ffmpeg.exe") == \
+        str(tmp_path / "bin" / "ffmpeg.exe")
+    # a relative override is a name of the bundled bin/, not a command of PATH
+    assert paths._resolve_bin("ffmpeg.exe", tmp_path, "ffmpeg.exe") == \
+        str(tmp_path / "bin" / "ffmpeg.exe")
+    # an absolute override is kept as it is, even when the file is missing
+    missing = tmp_path / "custom" / "ffmpeg.exe"
+    assert paths._resolve_bin(str(missing), tmp_path, "ffmpeg.exe") == str(missing)
+
+
+def test_config_bin_names_resolve_to_the_bundled_bin(tmp_path, monkeypatch):
+    """`ffmpeg: ffmpeg` of a config becomes the file of bin/, never a name of PATH."""
+    fake = tmp_path / "pathdir"
+    fake.mkdir()
+    for n in ("ffmpeg.exe", "ffprobe.exe"):
+        (fake / n).write_bytes(b"")
+    monkeypatch.setenv("PATH", str(fake))
+    monkeypatch.setattr(paths, "resource_root", lambda: tmp_path)
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    for n in ("ffmpeg.exe", "ffprobe.exe"):
+        (bins / n).write_bytes(b"")
+    cfg = paths.resolve_bins({"ffmpeg": "ffmpeg", "ffprobe_bin": "ffprobe"},
+                             ("ffmpeg", "ffprobe_bin"))
+    assert cfg["ffmpeg"] == str(bins / "ffmpeg.exe")
+    assert cfg["ffprobe_bin"] == str(bins / "ffprobe.exe")
+
+
+def test_a_missing_bundled_binary_never_becomes_a_name_of_path(tmp_path, monkeypatch):
+    fake = tmp_path / "pathdir"
+    fake.mkdir()
+    (fake / "ffmpeg.exe").write_bytes(b"")
+    monkeypatch.setenv("PATH", str(fake))
+    monkeypatch.setattr(paths, "resource_root", lambda: tmp_path)
+    cfg = paths.resolve_bins({"ffmpeg": "ffmpeg"}, ("ffmpeg",))
+    # the path of the installation, missing: the GUI names the file, nobody runs PATH
+    assert cfg["ffmpeg"] == str(tmp_path / "bin" / "ffmpeg.exe")
 
 
 def test_model_path_resolves_relative_weights():

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -25,6 +25,7 @@ from pathlib import Path
 from yofunscripter.config.constants import (APP_NAME, BUNDLED_DIR, DEFAULT_RESULT_DIR,
                                             DEFAULT_SCENES_DIR, DEFAULT_SCRIPTS_DIR,
                                             DEFAULT_WORK_DIR)
+from yofunscripter.pipeline.no_window import run as run_bg
 from yofunscripter.pipeline.paths import Layout, configure, resource_root
 
 logger = logging.getLogger("yofunscripter.paths")
@@ -101,12 +102,53 @@ def data_root() -> Path:
 
 
 def _bundled(name: str) -> str:
-    """Bundled binary of `bin/`, the system one as the fallback."""
-    path = resource_dir() / BUNDLED_DIR / name
-    if path.is_file():
-        return str(path)
-    found = shutil.which(name)
-    return found if found else name
+    """Bundled binary of `bin/`; the PATH of the machine is never consulted.
+
+    The build ships the static ffmpeg/ffprobe inside `_internal/bin` (the PyInstaller
+    `_MEIPASS`, the spec takes them from `tools\\ffmpeg`); a source checkout keeps them
+    in `bin/` of the repository, and the install dir is the third place the same build
+    can have them. A missing binary is a broken installation, not a reason to run the
+    ffmpeg of the machine: a machine with its own ffmpeg in PATH would cut with it and
+    fail with a cryptic `Unrecognized option` when that build differs.
+    """
+    for base in (resource_dir(), application_dir()):
+        path = base / BUNDLED_DIR / name
+        if path.is_file():
+            return str(path)
+    return str(resource_dir() / BUNDLED_DIR / name)
+
+
+def binaries_state() -> tuple[str, str | None]:
+    """The bundled ffmpeg: `(version, problem)`.
+
+    `problem` is `None` when `bin/ffmpeg.exe` and `bin/ffprobe.exe` are in the
+    installation and `ffmpeg -version` starts. A shared build that was shipped without
+    its DLLs fails here with the code of the Windows loader (0xC0000135) instead of
+    failing the first cut, and a broken installation says so at the start of the run.
+    """
+    for name in ("ffmpeg.exe", "ffprobe.exe"):
+        path = Path(_bundled(name))
+        if not path.is_file():
+            return "", f"{path} not found"
+    exe = _bundled("ffmpeg.exe")
+    try:
+        proc = run_bg([exe, "-hide_banner", "-version"], capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", f"{exe}: {exc}"
+    if proc.returncode != 0:
+        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        # 0xC0000135 (STATUS_DLL_NOT_FOUND) reads as 3221225781 in decimal: hex says more
+        code = (f"0x{proc.returncode & 0xFFFFFFFF:08X}" if proc.returncode > 0x7FFFFFFF
+                else str(proc.returncode))
+        return "", f"{exe}: exit {code} {tail[-1] if tail else ''}".strip()
+    lines = proc.stdout.decode("utf-8", "replace").splitlines()
+    if not lines:
+        return "", f"{exe}: no version line"
+    words = lines[0].split()
+    # "ffmpeg version N-122110-... Copyright (c) ..." -> the version, not the copyright
+    version = words[2] if words[:2] == ["ffmpeg", "version"] and len(words) > 2 \
+        else lines[0].strip()
+    return version, None
 
 
 def app_layout(settings) -> Layout:

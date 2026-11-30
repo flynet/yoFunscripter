@@ -92,17 +92,19 @@ def configure(root: Path | None = None, *, scenes_dir: Path | None = None,
 
 
 def _resolve_bin(name: str | None, res: Path, exe: str) -> str:
-    """Bundled binary wins; a user override (or plain PATH name) is honoured."""
+    """Bundled binary wins; an explicit user override is honoured; PATH is never used.
+
+    Without an override the path of the bundled binary is returned even when the file
+    is missing: the installation is broken then, and the window reports the missing
+    binary instead of silently running whatever `ffmpeg` the machine has in PATH.
+    """
     if name:
         candidate = Path(name)
-        if candidate.is_absolute() and candidate.is_file():
+        if candidate.is_absolute():
             return str(candidate)
-        bundled = res / "bin" / candidate.name
-        if bundled.is_file():
-            return str(bundled)
-        return name
-    bundled = res / "bin" / exe
-    return str(bundled) if bundled.is_file() else exe
+        # a bare name is not handed to CreateProcess: it would search PATH
+        return str(res / "bin" / candidate.name)
+    return str(res / "bin" / exe)
 
 
 def layout() -> Layout:
@@ -110,6 +112,26 @@ def layout() -> Layout:
     if _LAYOUT is None:
         _LAYOUT = configure()
     return _LAYOUT
+
+
+def resolve_bins(cfg: dict, keys: tuple[str, ...]) -> dict:
+    """`ffmpeg: ffmpeg` of a config becomes the absolute path of `bin/` of the program.
+
+    PATH of the machine is never a source of the binaries: an ffmpeg that lives there may
+    not know the options the stages drive (`-/filter_complex`), so the cut would fail with
+    a cryptic ffmpeg error. An absolute path of the config is kept, a name is looked up in
+    the bundled `bin/`. A missing file is returned as the bundled path the installation
+    should ship, so the message names the file, and nobody runs the ffmpeg of PATH.
+    """
+    b = resource_root() / "bin"
+    for key in keys:
+        tool = Path(cfg[key])
+        if tool.is_absolute() and tool.is_file():
+            continue
+        # `ffmpeg: ffmpeg` in the config is a name, the file on Windows is `ffmpeg.exe`
+        exe = tool.name if tool.suffix else tool.name + ".exe"
+        cfg[key] = str(b / exe)
+    return cfg
 
 
 def funscript_config() -> Path:

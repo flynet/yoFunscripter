@@ -79,7 +79,7 @@ def test_cut_cmd_is_one_process_with_all_outputs(tmp_path: Path):
     # the flags are global, then one output block per scene
     assert cmd[:cmd.index("-i")] == [c["ffmpeg"], "-y", "-hide_banner", "-loglevel", "error",
                                      "-nostats", "-reinit_filter", "0"]
-    assert cmd[cmd.index("-filter_complex_script") + 1] == str(graph)
+    assert cmd[cmd.index("-/filter_complex") + 1] == str(graph)
     for i, out in enumerate(outs):
         block = cmd[cmd.index(f"[vo{i}]") + 1: cmd.index(str(out))]
         assert block[:2] == ["-c:v", "libx264"]
@@ -212,7 +212,7 @@ def test_chunk_command_fits_createprocess(tmp_path: Path, repo_layout):
         cmd = sd.cut_cmd(c, Path("Project2.mp4"), ch.rows, ch.out_paths,
                          tmp_path / f"{ch.tag}-graph.txt", True, 30.0, "libx264", ch.seek_s)
         assert len(subprocess.list2cmdline(cmd)) <= sd.CHUNK_CHAR_BUDGET
-        assert cmd.count("-filter_complex_script") == 1    # one decode per chunk
+        assert cmd.count("-/filter_complex") == 1          # one decode per chunk
         assert len(ch.rows) <= int(c["max_outputs"])
 
 

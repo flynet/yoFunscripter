@@ -37,7 +37,7 @@ import cv2
 import numpy as np
 import yaml
 
-from .paths import classes_config, funscript_config, layout
+from .paths import classes_config, funscript_config, layout, resolve_bins
 
 # ROOT = writable app root (install dir); refreshed by paths.configure() at startup,
 # so `ROOT / cfg["out_dir"]` keeps the yolo convention with absolute packaged paths.
@@ -109,7 +109,8 @@ def load_config(path: Path | None = None) -> dict:
             "из configs/classes.yaml (локальный, не в git)"
         )
     cfg["priority"] = [classes[i] for i in idx]
-    return cfg
+    # `ffmpeg_bin: ffmpeg` — имя из bin/ программы (checkout / _internal), PATH не читается
+    return resolve_bins(cfg, ("ffmpeg_bin", "ffprobe_bin"))
 
 
 def clip_out_dir(clip: Path, cfg: dict) -> Path:

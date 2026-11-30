@@ -3,9 +3,10 @@
 #   powershell -ExecutionPolicy Bypass -File build.ps1           # CPU build (small)
 #   powershell -ExecutionPolicy Bypass -File build.ps1 -Cuda     # GPU build for a CUDA box
 #
-# Output: dist\yoFunscripter\ (the program with bin\ffmpeg.exe, bin\ffprobe.exe,
-# models\best.pt, configs\) and dist\install\YoFunscripter-Setup-<version>.exe with its
-# .sha256 file. Run "uv sync" first.
+# Output: dist\yoFunscripter\ (the program with the static ffmpeg.exe and ffprobe.exe in
+# _internal\bin, models\best.pt, configs\) and
+# dist\install\YoFunscripter-Setup-<version>.exe with its .sha256 file. Run "uv sync"
+# first.
 #
 # -Cuda replaces the CPU torch wheels of the venv with the cu126 wheels of the PyTorch
 # index before PyInstaller runs: the CUDA build is over 2.5 GB, so the default build of
@@ -77,7 +78,49 @@ if ($Cuda) {
     if ($wheels -notmatch "cu126") { throw "the venv has $wheels, not the cu126 wheels" }
 }
 
-# --- 4. PyInstaller ----------------------------------------------------------
+# --- 4. the static ffmpeg and ffprobe of the build ---------------------------
+# The program drives ffmpeg with `-progress` and `-/filter_complex <file>`, so it needs
+# the full build with ffprobe; the imageio-ffmpeg binary has no ffprobe. The app resolves
+# only the bundled copy and never looks at PATH (a machine with its own ffmpeg in PATH
+# would cut with it and fail with "Unrecognized option" when that build differs), so the
+# binaries are shipped by the spec inside `_internal\bin`.
+#
+# Only the two exes travel: the build must be the STATIC one of tools\fetch_ffmpeg.ps1,
+# never the ffmpeg of the machine. A shared build (ffmpeg.exe + avcodec-*.dll, the BtbN
+# shared zip of D:\ffmpeg) starts on the build machine only because its DLLs sit in the
+# same folder there, and dies on a clean machine with 0xC0000135 (STATUS_DLL_NOT_FOUND).
+# The check below runs the binaries with a PATH that has nothing but Windows, so a shared
+# build stops the build here, not the user's first cut.
+$ffDir = Join-Path $PSScriptRoot "tools\ffmpeg"
+if (-not (Test-Path (Join-Path $ffDir "ffmpeg.exe")) -or
+    -not (Test-Path (Join-Path $ffDir "ffprobe.exe"))) {
+    Write-Host "ffmpeg/ffprobe not in tools\ffmpeg: downloading the official static build"
+    & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "tools\fetch_ffmpeg.ps1")
+}
+$machinePath = $env:PATH
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+try {
+    foreach ($name in @("ffmpeg.exe", "ffprobe.exe")) {
+        $path = Join-Path $ffDir $name
+        if (-not (Test-Path $path)) { throw "$name is missing after fetch_ffmpeg.ps1" }
+        $ErrorActionPreference = "Continue"
+        # the whole output is read: `Select-Object -First 1` closes the pipe early and a
+        # static ffmpeg can die of it with a non-zero code that is not a real failure
+        $output = (& $path -hide_banner -version 2>&1)
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        $version = @($output) | Select-Object -First 1
+        if ($code -ne 0 -or -not $version) {
+            throw "$path does not start without the DLLs of the machine (exit $code): " +
+                  "replace tools\ffmpeg with the static build of tools\fetch_ffmpeg.ps1"
+        }
+        Write-Host "$($name): $version"
+    }
+} finally {
+    $env:PATH = $machinePath
+}
+
+# --- 5. PyInstaller ----------------------------------------------------------
 # uv and PyInstaller write progress on stderr: NativeCommandError must not stop the
 # script, the exit code is the real check. `--no-sync` keeps the venv as it is: a plain
 # `uv run` syncs the project and puts the CPU torch wheels back over the cu126 ones.
@@ -99,39 +142,17 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 if ($code -ne 0) { throw "PyInstaller failed" }
 
-# --- 5. ffmpeg and ffprobe in {app}\bin -------------------------------------
-# The program drives ffmpeg with `-progress` and `-filter_complex_script`, so it needs
-# the full build with ffprobe; the imageio-ffmpeg binary has no ffprobe. The copy is
-# shipped into the build, so the machine of the user needs nothing installed.
-$binDir = "dist\yoFunscripter\bin"
-New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-
-function Get-Bin([string]$name) {
-    # 1. tools\ffmpeg (tools\fetch_ffmpeg.ps1), 2. the ffmpeg of the machine
-    $local = Join-Path $PSScriptRoot "tools\ffmpeg\$name"
-    if (Test-Path $local) { return $local }
-    $cmd = Get-Command $name -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    foreach ($dir in @("C:\ffmpeg\bin", "D:\ffmpeg\bin")) {
-        $candidate = Join-Path $dir $name
-        if (Test-Path $candidate) { return $candidate }
-    }
-    return $null
-}
-
+# --- 6. the binaries of the build -------------------------------------------
+# The spec puts tools\ffmpeg into `_internal\bin`; a build without them cannot cut, so
+# the missing file stops the build before the 1.8 GB installer is written.
 foreach ($name in @("ffmpeg.exe", "ffprobe.exe")) {
-    $path = Get-Bin $name
-    if (-not $path) {
-        Write-Host "$name not found: downloading the official build"
-        & powershell -ExecutionPolicy Bypass -File "tools\fetch_ffmpeg.ps1"
-        $path = Join-Path $PSScriptRoot "tools\ffmpeg\$name"
-        if (-not (Test-Path $path)) { throw "$name not found and not downloaded" }
-    }
-    Copy-Item -Force $path (Join-Path $binDir $name)
-    Write-Host "$name from: $path"
+    $shipped = "dist\yoFunscripter\_internal\bin\$name"
+    # `${shipped}`: `$shipped:` would be read as a drive-qualified variable reference
+    if (-not (Test-Path $shipped)) { throw "the build has no ${shipped}: the app cannot cut" }
 }
+Write-Host "binaries: _internal\bin\ffmpeg.exe, _internal\bin\ffprobe.exe"
 
-# --- 6. Inno Setup ----------------------------------------------------------
+# --- 7. Inno Setup ----------------------------------------------------------
 $iscc = Get-Command "iscc.exe" -ErrorAction SilentlyContinue
 if (-not $iscc) {
     # the per-user install created by winget without administrator rights
@@ -152,7 +173,7 @@ if (-not $iscc) {
 $code = $LASTEXITCODE
 if ($code -ne 0) { throw "Inno Setup failed" }
 
-# --- 7. SHA-256 of the installer -------------------------------------------
+# --- 8. SHA-256 of the installer -------------------------------------------
 # The prefix YoFunscripter-Setup- is the contract with the updater (constants.py).
 $setup = "dist\install\YoFunscripter-Setup-$version.exe"
 if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }

@@ -35,8 +35,9 @@ jobs:
 
       - name: Build the program and the installer
         shell: pwsh
-        # Inno Setup 6 is installed on the Windows runner, and FFmpeg is downloaded by
-        # tools\fetch_ffmpeg.ps1 (the build ships bin\ffmpeg.exe and bin\ffprobe.exe)
+        # Inno Setup 6 is installed on the Windows runner. build.ps1 downloads the STATIC
+        # ffmpeg/ffprobe of tools\fetch_ffmpeg.ps1 into tools\ffmpeg, proves they start
+        # with a PATH of Windows only, and ships them inside _internal\bin of the build.
         run: powershell -ExecutionPolicy Bypass -File build.ps1
 
       - name: Check the imports of the frozen build

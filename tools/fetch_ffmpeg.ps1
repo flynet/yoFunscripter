@@ -1,5 +1,6 @@
-# Download ffmpeg.exe and ffprobe.exe into tools\ffmpeg (build.ps1 copies them into the
-# build as bin\ffmpeg.exe, bin\ffprobe.exe, so the program never asks the machine).
+# Download ffmpeg.exe and ffprobe.exe into tools\ffmpeg (yofunscripter.spec ships them
+# inside `_internal\bin` of the build, and a copy goes to `bin\` of the checkout for a
+# development run, so the program never asks the machine).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\fetch_ffmpeg.ps1
 #
@@ -39,4 +40,12 @@ foreach ($name in @("ffmpeg.exe", "ffprobe.exe")) {
     # name is put in braces: the runner stops the build on a parse error
     Write-Host "$($name): $version"
 }
-Write-Host "FFmpeg binaries: $target"
+
+# A source checkout resolves `bin\` of the repository (config\paths.py `_bundled`), so
+# `run.bat` works without the machine's ffmpeg in PATH, exactly like the installed build.
+$checkoutBin = Join-Path $root "bin"
+New-Item -ItemType Directory -Force -Path $checkoutBin | Out-Null
+foreach ($name in @("ffmpeg.exe", "ffprobe.exe")) {
+    Copy-Item -Force (Join-Path $target $name) (Join-Path $checkoutBin $name)
+}
+Write-Host "FFmpeg binaries: $target and $checkoutBin"
