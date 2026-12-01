@@ -151,9 +151,27 @@ State of the project, in the order of what is left.
   is the default, **Default model** writes the empty field; a model file that is not on the
   disk stops stage 2 with the message naming the path. `pytest` is 124 passed, and `best.pt`
   is left only in the entries above, which measure the builds of `v1.0.0`-`v1.1.0`.
-  **Not measured yet:** the CUDA build and `dist\selftest\selftest.exe` on the two models,
-  and stage 2 on real clips with `model_v1.pt` and with `model_v2.pt` (`model_version` of the
-  report is the sha1 of the weights, so the two runs print different versions).
+  `dist\selftest\selftest.exe` prints `model model_v1.pt 5550533 classes 5 optional` and `model
+  model_v2.pt 5550533 classes 5 default`, `OK`. **Not measured yet:** the CUDA installer of the two
+  models (`build.ps1 -Cuda` + `tools\publish_upload.ps1`) and the stages inside the packaged app.
+
+- **Which model of the build is the stronger one.** Both weights are one architecture: `2 555 512`
+  parameters, `5 550 533` bytes, 5 classes, `imgsz 1024`, one `data.yaml`, so the inference costs
+  the same in both; `model_v1.pt` is the training run `exp021` of 2026-11-24, `model_v2.pt` is
+  `exp023` of 2026-11-26. The record inside the files: `model_v1.pt` precision `0.9046`, recall
+  `0.7791`, `mAP50 0.8565`, `mAP50-95 0.5751`; `model_v2.pt` precision `0.8599`, recall `0.8216`,
+  `mAP50 0.8608`, `mAP50-95 0.5835` — `model_v2.pt` misses less and is more exact, and it answers
+  with more false boxes. On `1133` sampled frames of ten real clips of `D:\Java\yolo\video_source`
+  (every 5th frame, `conf 0.20`) the top confidence of `model_v2.pt` is `0.780` against `0.759`, the
+  box is steadier from frame to frame (IoU `0.658` against `0.654`), and the count of frames with a
+  detection is the same (`1078` against `1080`). Stage 2 of the same ten clips (`189.5` s of video,
+  RTX 4060, GPU, force): `model_v2.pt` writes `555` ticks in `117.0` s, `model_v1.pt` `529` ticks in
+  `113.5` s — `model_v1.pt` is `3%` faster, because it detects fewer objects (`78` tracks against
+  `70`). `model_v2.pt` covers the movement better (its coverage is higher on `7` of the `9` clips
+  that wrote ticks), its curve is denser (`2.71` beats/s against `2.58`) and has fewer dead
+  stretches (the worst gap between beats is `1667 ms` against `3333 ms`); `model_v1.pt` gives the
+  bigger amplitude on `5` clips (`11 (6)-s005`: `143.8 px` against `98.5 px`). The default of the
+  build, `model_v2.pt`, is the model that finds more and leaves less silence.
 
 ## Left
 
