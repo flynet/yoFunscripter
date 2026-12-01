@@ -125,6 +125,8 @@ class MainWindow(QMainWindow):
 
         for row in self.scenes_card.rows + self.scripts_card.rows + self.merge_card.rows:
             row.edit.textChanged.connect(self._sync_dirs)
+        self.scenes_card.extra.min_seconds.valueChanged.connect(self._sync_scenes)
+        self.scenes_card.extra.max_seconds.valueChanged.connect(self._sync_scenes)
         self.merge_card.extra.min_waves.valueChanged.connect(self._sync_merge)
         self.merge_card.extra.max_waves.valueChanged.connect(self._sync_merge)
         self.merge_card.extra.sort.currentIndexChanged.connect(self._sync_merge)
@@ -170,7 +172,9 @@ class MainWindow(QMainWindow):
             source=row.path(), out_dir=self.scenes_card.rows[1].path(),
             pattern=self.settings.pattern_scenes, jobs=self.settings.jobs,
             force=self.settings.force, no_check=self.settings.no_check,
-            device=self.settings.device)
+            device=self.settings.device,
+            min_scene_seconds=self.scenes_card.extra.min_seconds.value(),
+            max_scene_seconds=self.scenes_card.extra.max_seconds.value())
         self._launch(tr("stage_scenes"), scenes_stage.run,
                      scenes_stage.load_scenes_config(), opts, opts.source, opts.out_dir,
                      "unit_seconds")
@@ -221,6 +225,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, tr("app_title"), tr("one_stage"))
             return
         self._sync_dirs()
+        self._sync_scenes()
         self._sync_merge()
         self.log(tr("stage_start", stage=stage, source=source, out=out))
         self.progress.start(stage, unit_key)
@@ -275,6 +280,13 @@ class MainWindow(QMainWindow):
         self.settings.merge_clips_in = self.merge_card.rows[0].edit.text().strip()
         self.settings.merge_scripts_in = self.merge_card.rows[1].edit.text().strip()
         self.settings.merge_out = self.merge_card.rows[2].edit.text().strip()
+        self._save()
+
+    def _sync_scenes(self) -> None:
+        """The clip length of stage 1 writes the settings: the numbers survive the run,
+        and the signature of the cut carries them, so the next run recuts."""
+        self.settings.min_scene_seconds = self.scenes_card.extra.min_seconds.value()
+        self.settings.max_scene_seconds = self.scenes_card.extra.max_seconds.value()
         self._save()
 
     def _sync_merge(self) -> None:

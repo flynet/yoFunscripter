@@ -67,6 +67,15 @@ End Frame = первый и последний кадр сцены (inclusive), 
 для пилотов (19x объёма). preset = скорость кодирования, к потери качества отношения не
 имеет.
 
+Длина клипа (`min_scene_seconds` / `max_scene_seconds` в configs/scenes.yaml, они же в
+настройках GUI): сцена короче минимума не режется; сцена длиннее максимума делится на
+`k = ceil(Length/fps / max)` РАВНЫХ кусков по кадрам (`Length // k`, остаток у последнего),
+имена `stem-sNNN_MMM.mp4` (`1 (1)-s114_000.mp4`). Кадры кусков идут подряд, сумма = Length
+сцены, поэтому склейка считает оффсеты по кадрам без дыр. Делить нужно ЗДЕСЬ: рез по
+границам кадра точен, а `ffmpeg -f segment -segment_time 10 -c copy` (внешний скрипт)
+режет по AAC-границам, и клип выходит с хвостом 27 мс — склейка отклоняет его, а 145
+хвостов складываются в 7.8 с, финал длиннее скрипта.
+
 Аудио режется atrim по секундам и кодируется AAC 192k 48000 stereo — ровно как формат
 склейки (scripts/funscript_concat.py), файл которого ScriptPlayer играет. ALAC (44100)
 в обычном видео-плеере играет, а ScriptPlayer звук потерял. Копировать аудио нельзя:
@@ -74,9 +83,12 @@ End Frame = первый и последний кадр сцены (inclusive), 
 видео (замер: 5.2 с видео -> 24.9 с контейнера), плеер стоит на последнем кадре и
 «висит» до конца звука. audio: false = клипы без звука (-an).
 
-Конец клипа = конец видео: аудио-ветка получает `apad` (бесконечная тишина), а выход —
+Конец клипа = конец видео: окно atrim округлено ВНИЗ до целого AAC-кадра (1024 семпла =
+21.33 мс при 48 кГц), аудио-ветка получает `apad` (бесконечная тишина), а выход —
 `-shortest`, поэтому аудио не может закончиться раньше видео и контейнер не выходит
-длиннее видеопотока. `-t Length/fps` не годится: у VFR `Length/fps` (средний fps)
+длиннее видеопотока. Окно без округления кончается в середине AAC-кадра, энкод отдаёт
+кадр целиком (замер: 10.000 с видео -> 10.027 с контейнера), и хвост 27 мс — дыра на
+каждом шве склейки. `-t Length/fps` не годится: у VFR `Length/fps` (средний fps)
 расходится с реальной длительностью сцены, и хвост аудио уезжает на 130-212 мс (стадия 3
 такой клип отклоняет). `-shortest` без `apad` тоже не годится: тогда аудио — самый
 короткий поток, и срезается ПОСЛЕДНИЙ КАДР (замер: клип 20, Length 751 -> 750 кадров).
@@ -99,6 +111,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import subprocess
 import sys
 import threading
@@ -122,7 +135,7 @@ SCENES_CONFIG = ROOT / "configs" / "scenes.yaml"
 
 CFG_KEYS = ("ffmpeg", "ffprobe", "source_dir", "out_dir", "scenes_dir",
             "stats_dir", "pattern", "detector", "threshold", "bins", "min_scene_len",
-            "min_scenes", "crf",
+            "min_scenes", "min_scene_seconds", "max_scene_seconds", "crf",
             "preset", "jobs", "name_template", "list_template", "head_frames",
             "tail_frames", "audio", "audio_codec", "audio_bitrate", "audio_rate",
             "audio_channels", "profile", "gop", "timescale", "faststart", "bframes",
@@ -251,8 +264,12 @@ def packets(cfg: dict, path: Path) -> list[tuple[float, bool]]:
     return rows
 
 
-def keyframe_index(cfg: dict, path: Path) -> list[tuple[float, int]]:
+def keyframe_index(cfg: dict, path: Path,
+                   rows: list[tuple[float, bool]] | None = None) -> list[tuple[float, int]]:
     """(pts, номер кадра в порядке ПОКАЗА) ключевых кадров, по pts.
+
+    `rows` = снимок `packets` (он же даёт `frame_times`), чтобы ключевые кадры и времена
+    кадров читались одним ffprobe на видео.
 
     `trim=start_frame=N` считает кадры в порядке показа (декодер переупорядочивает
     B-кадры), поэтому номер кадра = число пакетов с pts МЕНЬШЕ pts ключевого.
@@ -261,7 +278,7 @@ def keyframe_index(cfg: dict, path: Path) -> list[tuple[float, int]]:
     сцены, и первые кадры клипа = хвост прошлой сцены (замер фикстура
     `cut-24chunks-drift`: база 252 против индекса 250 = 2 кадра прошлой сцены в s017).
     """
-    rows = packets(cfg, path)
+    rows = packets(cfg, path) if rows is None else rows
     shown = sorted(p for p, _ in rows if p is not None)
     return sorted((p, bisect_left(shown, p)) for p, key in rows if key and p is not None)
 
@@ -291,6 +308,48 @@ def keyframe_map(cfg: dict, video: Path) -> tuple[float, list[tuple[float, int]]
     целиком: 2h37m x 102 процесса.
     """
     return stream_start(cfg, video), keyframe_index(cfg, video)
+
+
+def video_map(cfg: dict, video: Path) -> tuple[float, list[tuple[float, int]], list[float]]:
+    """(start_time, ключевые кадры, pts всех кадров в порядке показа) — один ffprobe на видео.
+
+    Ключевые кадры и времена кадров читаются из одного снимка `packets`: чанкам нужна карта
+    ключевиков, проверке клипа — времена окна.
+    """
+    rows = packets(cfg, video)
+    return stream_start(cfg, video), keyframe_index(cfg, video, rows), \
+        frame_times(cfg, video, rows)
+
+
+def frame_times(cfg: dict, video: Path,
+                rows: list[tuple[float, bool]] | None = None) -> list[float]:
+    """pts всех видеопакетов в порядке ПОКАЗА: кадр N (0-базный) оригинала = times[N]."""
+    rows = packets(cfg, video) if rows is None else rows
+    return sorted(p for p, _ in rows if p is not None)
+
+
+def window_frames(times: list[float], start0: int, length: int, target_fps: float,
+                  fps: float) -> int:
+    """Кадры окна `[start0, start0 + length)` после `fps=target_fps` — по времени реальных pts.
+
+    Фильтр `fps` пишет кадры по ВРЕМЕНИ окна, а `length * target_fps / fps_probe` считает по
+    средней частоте файла. На VFR это разные числа: у `1 (17).mp4` (avg 24.07 fps) сцена 16
+    идёт локально 30 fps, окно длится 3.03 с = 91 кадр, а по средней частоте получилось 128
+    (37 кадров разницы, допуск в 2 кадра такое не покрывает). CFR формула сворачивается в
+    ту же `length * target_fps / fps`.
+    """
+    if len(times) < 2:
+        return int(round(length * target_fps / fps))           # ffprobe не отдал pts
+    if start0 >= len(times):
+        return 0
+    end0 = start0 + length
+    if end0 < len(times):
+        span = times[end0] - times[start0]
+    else:
+        # окно за концом файла: trim берёт кадры до последнего, последний кадр живёт
+        # столько же, сколько предыдущий
+        span = times[-1] + (times[-1] - times[-2]) - times[start0]
+    return int(round(span * target_fps))
 
 
 def seek_point(keys: list[tuple[float, int]], target_s: float) -> tuple[float | None, int]:
@@ -365,51 +424,91 @@ def box_order(path: Path) -> list[str]:
     return types
 
 
-def format_duration_ms(cfg: dict, path: Path) -> int:
-    """Длительность контейнера в мс (`format=duration`).
-
-    Склейка меряет контейнер, а не поток: хвост аудио (клип длиннее видео) виден именно
-    здесь, и клип с ним стадия 3 отклоняет.
-    """
-    proc = bg_run([cfg["ffprobe"], "-v", "error", "-show_entries", "format=duration",
-                   "-of", "default=noprint_wrappers=1", str(path)],
-                  capture_output=True)
-    for line in proc.stdout.decode("utf-8", "replace").splitlines():
-        if line.startswith("duration="):
-            try:
-                return int(round(float(line.split("=", 1)[1]) * 1000))
-            except ValueError:
-                return 0
-    return 0
-
-
-def check_clips(cfg: dict, out_paths: list[Path], target_fps: float) -> tuple[dict, list[str]]:
+def check_clips(cfg: dict, clips: list[tuple[Path, int]], target_fps: int) -> tuple[dict, list[str]]:
     """Проверка клипа по критериям эталона (video_result/result_1.mp4, играет в
-    ScriptPlayer): fps нормализации, pix_fmt, timescale, шаг ключевых кадров, moov в
-    начале, аудио 48000 stereo, неотрицательный dts и конец контейнера по концу видео.
+    ScriptPlayer): fps нормализации, pix_fmt, timescale, число кадров окна, старт видео 0,
+    аудио 48000 stereo, и конец контейнера по концу видео.
 
-    Меряются ПЕРВЫЙ, СРЕДНИЙ и ПОСЛЕДНИЙ клип видео: все клипы вышли одним процессом
-    ffmpeg, а ffprobe на все 12789 кликов video/ = часы. Средний нужен, потому что
-    AAC-хвост зависит от сцены (VFR): края могут быть чистыми, а середина — нет. Агрегат:
-    худший kf_max_gap, худший min_dts."""
+    `clips` = пары (файл, число кадров окна после нормализации `Length * target_fps / fps`).
+
+    Меряется КАЖДЫЙ клип: `clip_probe` (ffprobe без декодирования, ~100 мс на клип) идёт
+    16 потоками, 1000 клипов ~ 6 с. AAC-хвост зависит от сцены (VFR), и выборка
+    первый/средний/последний его ловила не всё: из 878 клипов прогона 153 имели хвост
+    27 мс, и стадия 3 отклоняла мердж, а стадия 1 молчала. Шаг ключевых кадров, min dts
+    и moov требуют декодирования пакетов — их меряет выборка (первый/средний/последний):
+    весь чанк вышел одним процессом с одним набором флагов. Агрегат: худший kf_max_gap,
+    худший min_dts."""
+    # импорт внутри функции: `funscript_common` мерит `layout()` при импорте,
+    # `paths.configure` импортирует этот модуль, а `funscript_concat` —
+    # `funscript_common`: моду-level импорт здесь дал бы цикл
+    # `funscript_common -> paths.configure -> scenedetect_run -> funscript_concat`
+    from .funscript_concat import probe as clip_probe
     stats = {"kf_max_gap": 0.0, "min_dts": 0.0, "moov_first": True}
     problems = []
     fps = float(target_fps)
-    gop_gap = int(cfg["gop"]) / fps
-    sample = [out_paths[0], out_paths[len(out_paths) // 2], out_paths[-1]]
-    for path in dict.fromkeys(sample):
-        v = probe_stream(cfg, path, "v:0")
-        v_dur = float(v.get("duration", 0) or 0)
-        rate = (v.get("avg_frame_rate") or "0/0").split("/")
-        clip_fps = float(rate[0]) / float(rate[1]) if len(rate) == 2 and float(rate[1]) else 0.0
-        if abs(clip_fps - fps) > 0.5:
-            problems.append(f"{path.name}: fps {clip_fps} != {cfg['target_fps']} "
+    aac_ms = 1024000.0 / int(cfg["audio_rate"])
+    pcfg = dict(cfg, ffprobe_bin=cfg["ffprobe"])
+
+    def measured(path: Path) -> tuple[Path, "dict | None"]:
+        try:
+            return path, clip_probe(path, pcfg)
+        except (SystemExit, Exception):
+            return path, None
+
+    with ThreadPoolExecutor(max_workers=max(1, min(16, len(clips)))) as pool:
+        measured_all = dict(pool.map(measured, [p for p, _ in clips]))
+
+    for path, want in clips:
+        info = measured_all[path]
+        if info is None:
+            problems.append(f"{path.name}: клип не измерен")
+            continue
+        if abs(info["fps"] - fps) > 0.5:
+            problems.append(f"{path.name}: fps {info['fps']} != {cfg['target_fps']} "
                             f"(граф реза нормализует клип)")
-        if v.get("pix_fmt") != "yuv420p":
-            problems.append(f"{path.name}: pix_fmt {v.get('pix_fmt')} != yuv420p")
-        ts = v.get("time_base", "").split("/")[-1]
-        if ts != str(cfg["timescale"]):
-            problems.append(f"{path.name}: time_base 1/{ts} != 1/{cfg['timescale']}")
+        if info["pix_fmt"] != "yuv420p":
+            problems.append(f"{path.name}: pix_fmt {info['pix_fmt']} != yuv420p")
+        if info["timescale"] != int(cfg["timescale"]):
+            problems.append(f"{path.name}: time_base 1/{info['timescale']} != "
+                            f"1/{cfg['timescale']}")
+        # допуск 2 кадра: VFR-файл живёт по своим pts, окно `fps=target_fps` даёт кадры по
+        # времени окна, а `Length / fps_probe` — по средней частоте
+        if abs(info["frames"] - want) > 2:
+            problems.append(f"{path.name}: {info['frames']} кадров, должно быть {want} "
+                            f"(при {cfg['target_fps']} fps)")
+        # кусок длинной сцены не выходит за `max_scene_seconds` (плюс один кадр окну),
+        # иначе склейка получает клип длиннее лимита (замер VFR: кусок 10.5 с при лимите 10)
+        max_s = float(cfg.get("max_scene_seconds", 0))
+        frame_ms = 1000.0 / fps
+        if max_s > 0 and info["video_ms"] > max_s * 1000 + frame_ms:
+            problems.append(f"{path.name}: {info['video_ms']} мс, кусок не длиннее "
+                            f"{max_s} с (`max_scene_seconds`)")
+        if info["start_ms"] > 1:
+            problems.append(f"{path.name}: видео начинается на {info['start_ms']} мс "
+                            f"(клип должен начинаться на 0, edit list)")
+        if cfg["audio"] and info["acodec"]:
+            if info["acodec"] != cfg["audio_codec"]:
+                problems.append(f"{path.name}: аудио {info['acodec']} != {cfg['audio_codec']}")
+            if info["sample_rate"] != int(cfg["audio_rate"]):
+                problems.append(f"{path.name}: аудио {info['sample_rate']} Гц != {cfg['audio_rate']}")
+            if info["channels"] != int(cfg["audio_channels"]):
+                problems.append(f"{path.name}: аудио {info['channels']} кан. != "
+                                f"{cfg['audio_channels']}")
+            # apad + -shortest держит конец аудио по концу видео, окно atrim округлено вниз
+            # до AAC-кадра: аудио может не дойти до последнего кадра на один кадр (21.3 мс),
+            # но не быть длиннее видео
+            gap = info["video_ms"] - info["audio_ms"]
+            if gap < 0 or gap > aac_ms:
+                problems.append(f"{path.name}: аудио {info['audio_ms']} мс против видео "
+                                f"{info['video_ms']} мс")
+        # контейнер == видеопоток: concat copy склеивает контейнеры, хвост = дыра на шве
+        tail = info["duration_ms"] - info["video_ms"]
+        if tail > 0:
+            problems.append(f"{path.name}: контейнер длиннее видео на {tail} мс (хвост аудио: "
+                            f"перережьте стадию 1)")
+    gop_gap = int(cfg["gop"]) / fps
+    sample = [clips[0][0], clips[len(clips) // 2][0], clips[-1][0]]
+    for path in dict.fromkeys(sample):
         pts = keyframes(cfg, path)
         gaps = [b - a for a, b in zip(pts, pts[1:])]
         gap = round(max(gaps), 3) if gaps else 0.0
@@ -429,23 +528,6 @@ def check_clips(cfg: dict, out_paths: list[Path], target_fps: float) -> tuple[di
         stats["moov_first"] = stats["moov_first"] and first
         if fast and not first:
             problems.append(f"{path.name}: moov не в начале ({types[:3]})")
-        a = probe_stream(cfg, path, "a:0")
-        if cfg["audio"] and a.get("codec_name"):
-            if a.get("codec_name") != cfg["audio_codec"]:
-                problems.append(f"{path.name}: аудио {a.get('codec_name')} != {cfg['audio_codec']}")
-            if int(a.get("sample_rate", 0)) != int(cfg["audio_rate"]):
-                problems.append(f"{path.name}: аудио {a.get('sample_rate')} Гц != {cfg['audio_rate']}")
-            if int(a.get("channels", 0)) != int(cfg["audio_channels"]):
-                problems.append(f"{path.name}: аудио {a.get('channels')} кан. != {cfg['audio_channels']}")
-            a_dur = float(a.get("duration", 0) or 0)
-            # apad + -shortest держит конец клипа по концу видео; допуск 25 мс = один
-            # AAC-кадр (21.3 мс), столько аудио может не дойти до последнего кадра
-            if abs(a_dur - v_dur) > 0.025:
-                problems.append(f"{path.name}: аудио {a_dur} с против видео {v_dur} с")
-        # контейнер == видеопоток: concat copy тянет контейнер, хвост = дыра на шве
-        tail = format_duration_ms(cfg, path) - int(round(v_dur * 1000))
-        if tail > 25:
-            problems.append(f"{path.name}: контейнер длиннее видео на {tail} мс")
     return stats, problems
 
 
@@ -459,6 +541,41 @@ def scene_rows(csv_path: Path) -> list[dict]:
     if rows and "Start Frame" not in rows[0]:
         raise ValueError(f"{csv_path}: нет колонки Start Frame — список не наш формат")
     return rows
+
+
+def clip_rows(rows: list[dict], cfg: dict, fps: float) -> list[dict]:
+    """Сцены -> клипы: короткие сцены отбрасываются, длинные делятся на куски.
+
+    `min_scene_seconds`: сцена короче не режется (3-сек клип стадия 3 не берет).
+    `max_scene_seconds`: сцена длиннее делится на `k = ceil(Length/fps / max)` кусков,
+    `k = min(k, Length)` (кусков не больше кадров сцены). Кусок = `span = ceil(Length/k)`
+    кадров, последний — остаток, он НЕ больше `span`: при `span = Length // k` остаток
+    доставался последнему куску, и он выходил длиннее лимита на `k-1` кадр (замер
+    `1 (25).mp4` VFR: кусок 626 кадров = 10.5 с при лимите 10 с). Длительность клипа =
+    кадры куска / fps, поэтому `span` и держат все куски в лимите. Кадры кусков идут
+    подряд и их сумма = Length сцены: склейка считает оффсеты по длительности клипа, и
+    кусок короче сцены оставил бы дыру на шве. Кусок помнит `Part` (номер куска, `-1` =
+    целая сцена) и `Scene Number` — по ним имена файлов.
+    """
+    min_s = float(cfg["min_scene_seconds"])
+    max_s = float(cfg["max_scene_seconds"])
+    out: list[dict] = []
+    for r in rows:
+        length = int(r["Length (frames)"])
+        if min_s > 0 and length / fps < min_s:
+            continue
+        k = 1 if max_s <= 0 else max(1, math.ceil(length / (max_s * fps)))
+        k = min(k, length)
+        span = max(1, math.ceil(length / k))
+        for i in range(k):
+            start = int(r["Start Frame"]) + i * span
+            end = start + span - 1 if i < k - 1 else int(r["End Frame"])
+            row = dict(r)
+            row["Start Frame"], row["End Frame"] = start, end
+            row["Length (frames)"] = end - start + 1
+            row["Part"] = i if k > 1 else -1
+            out.append(row)
+    return out
 
 
 def produced(out_dir: Path, stem: str) -> list[Path]:
@@ -475,18 +592,25 @@ def list_of(stem: str, cfg: dict) -> str:
     return cfg["list_template"].replace("$VIDEO_NAME", stem)
 
 
-# Версия резчика. Поднимать, когда меняется содержимое клипа, но НЕ параметры конфига:
-# тогда сигнатура старой версии не совпадёт, и клипы перережутся один раз сами, без
-# «Делать заново». v2: out_range=tv (был yuvj420p у full-range источников) и
-# apad + -shortest вместо -t Length/fps (был хвост аудио у VFR).
-CUT_VERSION = 2
+#: Версия резчика. Поднимать, когда меняется содержимое клипа, но НЕ параметры конфига:
+#: тогда сигнатура старой версии не совпадёт, и клипы перережутся один раз сами, без
+#: «Делать заново». v2: out_range=tv (был yuvj420p у full-range источников) и
+#: apad + -shortest вместо -t Length/fps (был хвост аудио у VFR). v3: окно atrim округлено
+#: вниз до AAC-кадра (был хвост 27 мс у клипов, длина которых не кратна 1024 семплам),
+#: и деление сцен на куски по `max_scene_seconds`. v4: кусок = ceil(Length/k) кадров
+# (был floor: остаток доставался последнему куску, и он выходил за лимит — 10.5 с при
+# лимите 10 с на VFR-источнике), и проверка длины куска в `check_clips`.
+CUT_VERSION = 5
 
 # Параметры, которые меняют bytes клипа: их сигнатура пишется в scenes_dir/<stem>-cut.sig.
 # Сменили crf/gop/timescale/audio/нормализацию в конфиге -> клипы переэнкодятся; список сцен
 # при этом не пере детектируется (детект от флагов кодирования не зависит).
+# min/max_scene_seconds меняют набор клипов (какие сцены режутся и на сколько кусков),
+# поэтому они в сигнатуре.
 SIGN_KEYS = ("crf", "preset", "profile", "gop", "bframes", "timescale", "faststart",
              "audio", "audio_codec", "audio_bitrate", "audio_rate", "audio_channels",
              "head_frames", "tail_frames", "target_fps", "target_width", "target_height",
+             "min_scene_seconds", "max_scene_seconds",
              "vcodec", "nvenc_preset", "nvenc_rc", "nvenc_cq")
 
 
@@ -494,10 +618,20 @@ def signature(cfg: dict) -> str:
     return f"cut={CUT_VERSION}|" + "|".join(f"{k}={cfg[k]}" for k in SIGN_KEYS)
 
 
-def out_name(stem: str, scene: int, cfg: dict) -> str:
-    """Имя клипа из шаблона: $SCENE_NUMBER дополняется до 3 цифр, расширение добавляется."""
+def out_name(stem: str, scene: int, cfg: dict, part: int = -1) -> str:
+    """Имя клипа из шаблона: $SCENE_NUMBER дополняется до 3 цифр, расширение добавляется.
+
+    `part` — номер куска сцены (`-1` = целая сцена, имя без суффикса). Куски длинной сцены
+    пишутся `sexy-s014_000.mp4`, `sexy-s014_001.mp4`: все куски одной сцены имеют суффикс,
+    имя целой сцены суффикса не имеет, и сайдекар стадии 2 (`sexy-s014_000.funscript`)
+    находится по имени клипа.
+    """
     name = cfg["name_template"].replace("$VIDEO_NAME", stem).replace("$SCENE_NUMBER", f"{scene:03d}")
-    return name if name.lower().endswith(".mp4") else name + ".mp4"
+    if not name.lower().endswith(".mp4"):
+        name += ".mp4"
+    if part >= 0:
+        name = name[:-4] + f"_{part:03d}.mp4"
+    return name
 
 
 #: Имена для ключа `detector` — по CLI-командам `detect-*`.
@@ -622,6 +756,18 @@ def pick_vcodec(cfg: dict, scenes: int) -> tuple[str, str]:
     return "h264_nvenc", ""
 
 
+def aac_frames(samples: float) -> int:
+    """Целое число AAC-кадров (1024 семпла) НЕ больше окна.
+
+    AAC кодируется кадрами по 1024 семпла (21.33 мс при 48 кГц): окно, которое кончается
+    не на границе кадра, отдаёт последний кадр целиком, и он лежит за концом видео —
+    контейнер длиннее видеопотка (замер 10-сек куска сегментации: 10.000 с видео ->
+    10.027 с контейнера). Окно, округлённое ВНИЗ до кадра, кончается не позже видео:
+    контейнер == видеопоток, хвоста нет.
+    """
+    return int(samples // 1024)
+
+
 def build_graph(rows: list[dict], cfg: dict, fps: float, with_audio: bool) -> str:
     """Один граф на видео: split на N веток, trim по номерам кадров, по одному выходу.
 
@@ -636,12 +782,14 @@ def build_graph(rows: list[dict], cfg: dict, fps: float, with_audio: bool) -> st
     прогон мерджа переэнкодил бы весь клип.
 
     Аудио-ветка кончается `apad`: выход режется `-shortest` по концу видео (out_block),
-    поэтому контейнер клипа == видеопоток и хвоста аудио нет.
+    поэтому контейнер клипа == видеопоток и хвоста аудио нет. Окно atrim округлено вниз
+    до AAC-кадра (`aac_frames`): аудио кончается не позже видео.
     """
     head = int(cfg["head_frames"])
     tail = int(cfg["tail_frames"])
     w, h = int(cfg["target_width"]), int(cfg["target_height"])
     target_fps = int(cfg["target_fps"])
+    arate = int(cfg["audio_rate"])
     n = len(rows)
     parts = [f"[0:v]split={n}" + "".join(f"[v{i}]" for i in range(n))]
     for i, r in enumerate(rows):
@@ -657,7 +805,13 @@ def build_graph(rows: list[dict], cfg: dict, fps: float, with_audio: bool) -> st
         for i, r in enumerate(rows):
             start0 = max(0, int(r["Start Frame"]) - 1 - head)
             end0 = int(r["End Frame"]) - 1 + tail
-            parts.append(f"[a{i}]atrim=start={start0 / fps:.6f}:end={(end0 + 1) / fps:.6f},"
+            # atrim кончает окно на границе AAC-кадра: кадр, который переходит границу
+            # видео, энкод отдаёт целиком, и контейнер выходит длиннее видеопотка
+            # (10.000 с видео -> 10.027 с контейнера, хвост 27 мс, склейка такой клип
+            # отклоняет). Окно, округлённое вниз до 1024 семплов, короче видео на долю
+            # кадра: контейнер == видеопоток, склейка идёт по кадрам без дыр.
+            a_end = start0 / fps + aac_frames((end0 + 1 - start0) / fps * arate) * 1024 / arate
+            parts.append(f"[a{i}]atrim=start={start0 / fps:.6f}:end={a_end:.6f},"
                          f"asetpts=PTS-STARTPTS,apad[ao{i}]")
     return ";".join(parts)
 
@@ -763,7 +917,8 @@ class Chunk:
 
 def plan_chunks(cfg: dict, video: Path, rows: list[dict], out_dir: Path, fps: float,
                 codec: str, with_audio: bool, start_time: float,
-                keys: list[tuple[float, int]]) -> list[Chunk]:
+                keys: list[tuple[float, int]],
+                times: "list[float] | None" = None) -> list[Chunk]:
     """Сцены -> чанки по `chunk_limit`; кадры чанка считаются от ключевого кадра `-ss`.
 
     Чанк читает только свой участок: `-ss` на ключевой кадр <= начала чанка, `-t` по концу
@@ -778,9 +933,19 @@ def plan_chunks(cfg: dict, video: Path, rows: list[dict], out_dir: Path, fps: fl
     while i < len(rows):
         group = rows[i:i + min(limit, len(rows) - i)]
         start0 = max(0, int(group[0]["Start Frame"]) - 1 - head)
-        # кадр N оригинала живёт в pts_time = start_time + N/fps: искать ключевой кадр по
-        # pts, иначе `start_time` (у HEVC отрицательный) сдвигает базу за границу чанка
-        seek, base = seek_point(keys, start_time + start0 / fps)
+        # `-ss` берёт ключевик <= времени границы, и время границы — РЕАЛЬНЫЙ pts кадра, не
+        # `start_time + start0 / fps`: на VFR средняя частота даёт время РАНЬШЕ pts границы
+        # (замер `1 (17).mp4`: граница = кадр 348 = pts 12.429, оценка 14.539, ключевик
+        # <= 14.539 = 12.829 = кадр 360, то есть ПОСЛЕ границы; `max(0, ...)` обрезает окно
+        # до ключевика, и клип s016 вышел 91 кадр вместо 103, стартуя на 12 кадров позже).
+        # По pts база всегда <= границы, окно = Length кадров.
+        if times and start0 < len(times):
+            target = times[start0]
+            base_s = target - start_time
+        else:
+            target = start_time + start0 / fps
+            base_s = start0 / fps
+        seek, base = seek_point(keys, target)
         local: list[dict] = []
         outs: list[Path] = []
         for r in group:
@@ -793,16 +958,18 @@ def plan_chunks(cfg: dict, video: Path, rows: list[dict], out_dir: Path, fps: fl
             # head/tail уже в номерах кадров: build_graph их больше не применяет
             local.append({"Start Frame": s0 + 1, "End Frame": s0 + span,
                           "Length (frames)": span})
-            outs.append(out_dir / out_name(stem, int(r["Scene Number"]), cfg))
+            outs.append(out_dir / out_name(stem, int(r["Scene Number"]), cfg,
+                                           int(r.get("Part", -1))))
         chunks.append(Chunk(i, i + len(group) - 1, seek, base, start0 / fps, local, outs,
                             f"{stem}-c{i:04d}"))
         i += len(group)
     return chunks
 
 
-def check_chunk(cfg: dict, video: Path, chunk: Chunk, fps: float) -> list[str]:
+def check_chunk(cfg: dict, video: Path, chunk: Chunk, fps: float,
+                times: list[float]) -> list[str]:
     """Границы чанка на реальном кадре: первый кадр клипа = кадр оригинала на границе
-    сцены, и число кадров = Length сцены после конверсии fps.
+    сцены, и число кадров = окно сцены по времени после конверсии fps.
 
     `-ss` сажает процесс на ключевой кадр, номер которого = индекс его pts в порядке показа
     (`keyframe_index`); сверка средних пикселей ловит чанк, где база съехала и клип
@@ -818,10 +985,12 @@ def check_chunk(cfg: dict, video: Path, chunk: Chunk, fps: float) -> list[str]:
         if not path.is_file():
             problems.append(f"{path.name}: клипа нет")
             continue
-        want = int(round(int(r["Length (frames)"]) * target_fps / fps))
+        # номера кадров чанка идут от базы `-ss`: кадр оригинала = локальный номер + base
+        start0 = int(r["Start Frame"]) - 1 + chunk.base_frame
+        want = window_frames(times, start0, int(r["Length (frames)"]), target_fps, fps)
         frames = probe_stream(cfg, path, "v:0").get("nb_frames", "")
-        # допуск 2 кадра: VFR-файл живёт по своим pts, сегмент в `fps=target_fps`
-        # даёт кадры по времени сегмента, а `Length / fps_probe` — по средней частоте
+        # допуск 2 кадра: `fps=target_fps` даёт кадры по времени окна (окно меряется по pts
+        # оригинала), rounding фильтра на границе окна = один кадр
         if frames != str(want) and abs(int(frames or 0) - want) > 2:
             problems.append(f"{path.name}: {frames} кадров, должно быть {want} "
                             f"(при {target_fps} fps)")
@@ -910,18 +1079,31 @@ def run_cut(cfg: dict, video: Path, chunk: Chunk, with_audio: bool, fps: float,
 
 
 def plan_row(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path) -> dict:
+    """План одного видео: детект, рез, пропуск — по тем же правилам, что `process`.
+
+    Число ожидаемых клипов = `clip_rows` (короткие сцены отброшены, длинные разделены),
+    а не число сцен: `produced` меряет файлы, и суффиксы кусков (`s114_000`) считаются.
+    `fps` нужен для `min/max_scene_seconds`; ffprobe без декодирования, и видео, которое
+    не probe'ится, plan считает по сценам (рез у него всё равно падает на пиксельном
+    формате).
+    """
     stem = video.stem
     csv_path = scenes_dir / list_of(stem, cfg)
     row = dict(EMPTY_ROW, video=str(video), stem=stem, scene_list=str(csv_path),
                status=ST_PLAN)
     rows = scene_rows(csv_path)
     row["scenes"] = len(rows)
+    try:
+        fps, _ = probe_video(cfg, video)
+    except ValueError:
+        fps = 0.0
+    clips = clip_rows(rows, cfg, fps) if fps > 0 else rows
     out = produced(out_dir, stem)
     row["out_files"] = len(out)
     row["detect"] = "нет" if (csv_path.is_file() and csv_path.stat().st_mtime >= video.stat().st_mtime) else "да"
     sig_ok = (scenes_dir / f"{stem}-cut.sig").is_file() and \
         (scenes_dir / f"{stem}-cut.sig").read_text(encoding="utf-8").strip() == signature(cfg)
-    row["cut"] = "нет" if (rows and len(out) == len(rows) and sig_ok) else (
+    row["cut"] = "нет" if (clips and len(out) == len(clips) and sig_ok) else (
         "да" if len(rows) >= int(cfg["min_scenes"]) else "нет")
     return row
 
@@ -973,22 +1155,58 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
         row["reason"] = f"сцен {len(rows)} < min_scenes {cfg['min_scenes']}"
         return row
 
+    fps, pix_fmt = probe_video(cfg, video)
+    if pix_fmt not in X264_FORMATS:
+        row["status"] = ST_SKIP
+        row["out_files"] = 0
+        row["reason"] = f"pix_fmt {pix_fmt}: x264 умеет только 8-бит {', '.join(X264_FORMATS)}"
+        return row
+
+    # сцены -> клипы: `min_scene_seconds` отбрасывает короткие, `max_scene_seconds` делит
+    # длинные; рез, имена файлов и проверки идут по клипам
+    clips = clip_rows(rows, cfg, fps)
+    if not clips:
+        row["status"] = ST_SINGLE
+        row["out_files"] = 0
+        row["reason"] = (f"клипов нет: сцен {len(rows)}, min_scene_seconds "
+                          f"{cfg['min_scene_seconds']} при {fps} fps")
+        return row
+    parts = sum(1 for r in clips if int(r.get("Part", -1)) >= 0)
+    split_note = f"кусков {parts}" if parts else ""
+
     out = produced(out_dir, stem)
     sig_path = scenes_dir / f"{stem}-cut.sig"
     sig = signature(cfg)
     sig_ok = sig_path.is_file() and sig_path.read_text(encoding="utf-8").strip() == sig
-    out_paths = [out_dir / out_name(stem, int(r["Scene Number"]), cfg) for r in rows]
+    out_paths = [out_dir / out_name(stem, int(r["Scene Number"]), cfg,
+                                    int(r.get("Part", -1))) for r in clips]
+    # один снимок пакетов на видео: карта ключевых кадров для чанков и времена кадров для
+    # проверки клипа
+    start_time, pts, times = video_map(cfg, video)
+    # кадры окна после нормализации: фильтр `fps` пишет кадры по ВРЕМЕНИ окна, проверка
+    # меряет окно по pts оригинала, а не по средней частоте файла (VFR)
+    target_fps = int(cfg["target_fps"])
+    head, tail = int(cfg["head_frames"]), int(cfg["tail_frames"])
+
+    def want_window(r: dict) -> int:
+        """Окно графа = кадры [Start Frame - 1 - head, End Frame - 1 + tail], кадры после `fps`."""
+        start0 = max(0, int(r["Start Frame"]) - 1 - head)
+        return window_frames(times, start0, int(r["End Frame"]) - 1 + tail - start0 + 1,
+                             target_fps, fps)
+
+    want_frames = [want_window(r) for r in clips]
+    check_pairs = list(zip(out_paths, want_frames))
     recut_note = ""
-    if out and len(out) == len(rows) and sig_path.is_file() and not sig_ok:
+    if out and len(out) == len(clips) and sig_path.is_file() and not sig_ok:
         recut_note = "перерез: изменились параметры реза"
-    if (out and len(out) == len(rows) and sig_ok and not a.force
+    if (out and len(out) == len(clips) and sig_ok and not a.force
             and all(p.is_file() for p in out_paths)):
         # клипы могли выйти из старой версии (yuvj420p / хвост аудио): проверяем формат
         # до пропуска, иначе стадия 3 отклонит их, а стадия 1 будет молча писать
         # «пропущено», и повторный запуск ничего не изменит
         check_problems = []
         if not a.no_check:
-            _, check_problems = check_clips(cfg, out_paths, int(cfg["target_fps"]))
+            _, check_problems = check_clips(cfg, check_pairs, int(cfg["target_fps"]))
         if not check_problems:
             row["status"] = ST_SKIP
             row["out_files"] = len(out)
@@ -997,18 +1215,11 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
             return row
         recut_note = "перерез: " + "; ".join(check_problems[:2])
 
-    fps, pix_fmt = probe_video(cfg, video)
-    if pix_fmt not in X264_FORMATS:
-        row["status"] = ST_SKIP
-        row["out_files"] = 0
-        row["reason"] = f"pix_fmt {pix_fmt}: x264 умеет только 8-бит {', '.join(X264_FORMATS)}"
-        return row
-
     with_audio = bool(cfg["audio"]) and has_audio(cfg, video)
     codec, codec_note = pick_vcodec(cfg, int(cfg["max_outputs"]))
-    # один снимок ключевых кадров на видео: чанк ищет, на какой кадр сажать -ss
-    start_time, pts = keyframe_map(cfg, video)
-    chunks = plan_chunks(cfg, video, rows, out_dir, fps, codec, with_audio, start_time, pts)
+    # карта ключевых кадров: чанк ищет, на какой кадр сажать -ss (снимок `video_map` выше)
+    chunks = plan_chunks(cfg, video, clips, out_dir, fps, codec, with_audio, start_time, pts,
+                         times)
     t1 = time.time()
     problems: list[str] = []
     # Полоса = сумма секунд, закодированных во ВСЕХ чанках. `-progress out_time` чанка =
@@ -1054,20 +1265,21 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
     if problems:
         row["status"] = ST_ERROR
         row["reason"] = "; ".join(problems)[:250]
-    elif len(out) != len(rows):
-        # число выходов сверяется со списком: молчаливый пропуск сцены виден в отчёте
+    elif len(out) != len(clips):
+        # число выходов сверяется со списком клипов: молчаливый пропуск сцены или куска
+        # виден в отчёте
         row["status"] = ST_ERROR
-        row["reason"] = f"файлов {len(out)}, сцен {len(rows)}"
+        row["reason"] = f"файлов {len(out)}, клипов {len(clips)} (сцен {len(rows)})"
     elif len(out_paths) != len(set(out_paths)):
         row["status"] = ST_ERROR
         row["reason"] = "имена клипов повторяются"
     else:
         row["status"] = ST_CUT
         if not a.no_check:
-            stats, check_problems = check_clips(cfg, out_paths, int(cfg["target_fps"]))
+            stats, check_problems = check_clips(cfg, check_pairs, int(cfg["target_fps"]))
             problems += check_problems
             for ch in chunks:
-                problems += check_chunk(cfg, video, ch, fps)
+                problems += check_chunk(cfg, video, ch, fps, times)
             row["kf_max_gap"] = stats["kf_max_gap"]
             row["min_dts"] = stats["min_dts"]
             row["moov_first"] = str(stats["moov_first"])
@@ -1079,7 +1291,7 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
             # параметрами пропускает рез, сменились параметры -> переэнкод
             sig_path.write_text(sig, encoding="utf-8")
             # какой энкод реально работал (NVENC / libx264) и почему был перерез — в лог GUI
-            row["reason"] = "; ".join(x for x in (recut_note, codec_note) if x)
+            row["reason"] = "; ".join(x for x in (recut_note, split_note, codec_note) if x)
     return row
 
 

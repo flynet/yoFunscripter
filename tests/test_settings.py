@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 
-from yofunscripter.config.settings import DEFAULT_THEME, Settings, load_settings, save_settings
+from yofunscripter.config.settings import (DEFAULT_THEME, MAX_SCENE_SECONDS_LIMIT, Settings,
+                                           load_settings, save_settings)
 
 
 def test_defaults(tmp_path):
@@ -19,11 +20,17 @@ def test_defaults(tmp_path):
     assert s.scenes_in == ""
 
 
+def test_clip_length_defaults(tmp_path):
+    """Stage 1 drops a scene shorter than 3 s and splits a scene into clips of 10 s."""
+    s = load_settings(tmp_path / "settings.json")
+    assert s.min_scene_seconds == 3.0 and s.max_scene_seconds == 10.0
+
+
 def test_roundtrip(tmp_path):
     path = tmp_path / "settings.json"
     s = Settings(language="ru", theme="pink", jobs=4, threads=8, device="cuda",
                  min_waves=5, sort_mode="waves_desc", scenes_out="D:/clips",
-                 result_name="final")
+                 result_name="final", min_scene_seconds=3.0, max_scene_seconds=8.5)
     save_settings(s, path)
     loaded = load_settings(path)
     assert loaded == s
@@ -37,6 +44,7 @@ def test_invalid_values_fall_back(tmp_path):
         "jobs": 0, "threads": 999, "min_waves": -4, "max_waves": -1,
         "sort_mode": "shuffle", "result_name": "   ",
         "pattern_scenes": "mp4", "pattern_clips": "",
+        "min_scene_seconds": "ten", "max_scene_seconds": True,
         "unknown_key": 1,
     }), encoding="utf-8")
     s = load_settings(path)
@@ -49,6 +57,26 @@ def test_invalid_values_fall_back(tmp_path):
     assert s.sort_mode == "tick_rate"
     assert s.result_name == "result"
     assert s.pattern_scenes == "*.mp4" and s.pattern_clips == "*.mp4"
+    # the bad numbers of the two fields fall back to the defaults of stage 1
+    assert s.min_scene_seconds == 3.0 and s.max_scene_seconds == 10.0
+
+
+def test_clip_length_is_an_integer_of_seconds(tmp_path):
+    """A settings file edited by hand writes `10`, the field is `10.0`."""
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"max_scene_seconds": 10}), encoding="utf-8")
+    s = load_settings(path)
+    assert s.max_scene_seconds == 10.0
+    assert s.min_scene_seconds == 3.0
+
+
+def test_clip_length_clamps(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"min_scene_seconds": -2, "max_scene_seconds": 9999}),
+                     encoding="utf-8")
+    s = load_settings(path)
+    assert s.min_scene_seconds == 0.0
+    assert s.max_scene_seconds == MAX_SCENE_SECONDS_LIMIT
 
 
 def test_first_save_has_no_backup(tmp_path):

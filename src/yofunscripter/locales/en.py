@@ -46,16 +46,30 @@ TEXTS = {
     "start_tip": "Start this stage.",
     "cancel_tip": "Stop the stage that is running.",
 
+    "min_scene_seconds": "Min clip, s",
+    "max_scene_seconds": "Max clip, s",
+    "min_scene_seconds_tip": "A scene shorter than this is not cut: a 3-second clip is not "
+                             "worth a track. 0 = cut every scene.",
+    "max_scene_seconds_tip": "A scene longer than this is split into clips of the same "
+                             "length (names `video-s014_000.mp4`, `video-s014_001.mp4`). "
+                             "The parts are cut inside the program, so every clip ends "
+                             "exactly with its video, and the merged movie ends with its "
+                             "track. 0 = one clip per scene.",
+
     "min_waves": "Min waves",
     "max_waves": "Max waves",
     "sort_mode": "Order of clips",
     "result_name": "Result name",
     "pattern_clips": "Clip pattern",
     "min_waves_tip": "A wave is one full cycle of the device (0 → 100 → 0). Clips with fewer "
-                     "waves are not taken into the merge. 0 = take every clip.",
-    "max_waves_tip": "Clips with more waves than this are not taken into the merge. "
-                     "0 = no upper limit.",
-    "sort_mode_tip": "Order of the clips in the merged movie. Each mode has its own tooltip.",
+                     "waves are counted for a scene as a whole: for a scene cut into parts it "
+                     "is the sum of the waves of all its parts. A scene with fewer waves does "
+                     "not go into the merge, none of its parts. 0 = take every scene.",
+    "max_waves_tip": "Scenes with more waves than this are not taken into the merge, whole, "
+                     "with all their parts. 0 = no upper limit.",
+    "sort_mode_tip": "Order of the clips in the merged movie. Each mode has its own tooltip. "
+                     "Parts of one scene (`video-s014_000`, `video-s014_001`) are never "
+                     "broken apart: the parts of a scene go in order, one after another.",
     "result_name_tip": "Names of the finished files: {name}.mp4 and {name}.funscript.",
     "pattern_clips_tip": "Which files count as clips, for example *.mp4.",
     "sort_tick_rate": "By ticks per second (ascending)",

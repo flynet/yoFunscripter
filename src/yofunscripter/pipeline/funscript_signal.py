@@ -441,7 +441,12 @@ def tick_support(extrema: list[dict], track_extrema: list[dict], ms: float, kind
 def signal_artifacts(cfg: dict, clip: Path, rows: list[dict], duration_ms: int,
                      frame_ms: float) -> dict:
     """Анализ всех треков + фьюз + артефакты signal.csv / signal_meta.json."""
-    n_frames = max(int(r["frame"]) for r in rows) + 1
+    # клип без строк трека (объект не найден: клип доли секунды, статичная картинка):
+    # `max()` на пустом ряду валит клип бессмысленным `max() iterable argument is empty`;
+    # число кадров берём из длительности, и клип уходит через гейты (`low_amplitude,
+    # low_coverage,no_periodicity,weak_detections`) с пустым sidecar
+    n_frames = max(int(r["frame"]) for r in rows) + 1 if rows \
+        else max(1, int(round(int(duration_ms) / frame_ms)))
     per_track = [analyze_track(tr, n_frames, cfg, frame_ms)
                  for _, tr in sorted(_group(rows).items())]
     # в консенсус берутся все треки, кроме ложных по FP-гейту (`weak_detections`):

@@ -18,10 +18,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QSpinBox, QStyle, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QPushButton, QSpinBox, QStyle, QVBoxLayout,
+                               QWidget)
 
 from yofunscripter.i18n import tr
+from yofunscripter.config.settings import MAX_SCENE_SECONDS_LIMIT
 from yofunscripter.pipeline.funscript_select import SORT_LABEL_KEYS, SORT_MODES
 from yofunscripter.ui.widgets import DirRow, media_button, set_row_floor
 
@@ -135,14 +137,52 @@ class MergeOptionsWidget(QWidget):
         return self.sort.currentData()
 
 
+class ScenesOptionsWidget(QWidget):
+    """Length of the clip (stage 1): the shortest scene that is cut, the longest clip a
+    scene is split into. The same two numbers as `configs/scenes.yaml`: the card overrides
+    the config, and the signature of the cut carries them, so changing them recuts."""
+
+    def __init__(self, min_seconds: float, max_seconds: float,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(4)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        self.min_seconds = self._spin(min_seconds, "min_scene_seconds_tip")
+        min_label = QLabel(tr("min_scene_seconds"))
+        min_label.setToolTip(tr("min_scene_seconds_tip"))
+        grid.addWidget(min_label, 0, 0)
+        grid.addWidget(self.min_seconds, 0, 1)
+        self.max_seconds = self._spin(max_seconds, "max_scene_seconds_tip")
+        max_label = QLabel(tr("max_scene_seconds"))
+        max_label.setToolTip(tr("max_scene_seconds_tip"))
+        grid.addWidget(max_label, 0, 2)
+        grid.addWidget(self.max_seconds, 0, 3)
+        set_row_floor(grid)
+
+    def _spin(self, value: float, tip_key: str) -> QDoubleSpinBox:
+        """Seconds with one decimal: 0 = no limit, the step is half a second. The box and
+        its label carry the same tooltip, so the number is readable without the manual."""
+        box = QDoubleSpinBox()
+        box.setRange(0.0, MAX_SCENE_SECONDS_LIMIT)
+        box.setDecimals(1)
+        box.setSingleStep(0.5)
+        box.setValue(float(value))
+        box.setToolTip(tr(tip_key))
+        return box
+
+
 def scenes_card(defaults: tuple[Path, Path], settings) -> StageCard:
     """Stage 1: source videos (the user must pick the folder) and the scenes folder."""
     rows = [DirRow(tr("label_source_videos"), defaults[0], tr("label_source_videos_tip")),
             DirRow(tr("label_scenes_out"), defaults[1], tr("label_scenes_out_tip"))]
     rows[0].set_path(settings.scenes_in)
     rows[1].set_path(settings.scenes_out)
+    extra = ScenesOptionsWidget(settings.min_scene_seconds, settings.max_scene_seconds)
     return StageCard(tr("stage_scenes"), tr("stage_scenes_hint"), tr("stage_scenes_tip"),
-                     rows, None)
+                     rows, extra)
 
 
 def scripts_card(defaults: tuple[Path, Path], settings) -> StageCard:

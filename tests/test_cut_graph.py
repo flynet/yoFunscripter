@@ -60,8 +60,24 @@ def test_audio_trims_in_seconds_from_the_frame_numbers():
     assert "[0:a]asplit=2[a0][a1]" in graph
     start = max(0, 101 - 1 - head)
     end = 301 - 1 + tail + 1
-    assert f"[a0]atrim=start={start / fps:.6f}:end={end / fps:.6f}" in graph
+    arate = int(c["audio_rate"])
+    # конец окна — граница AAC-кадра: кадр, переходящий конец видео, энкод отдаёт целиком,
+    # и контейнер выходит длиннее видеопотока (хвост, склейка отклоняет клип)
+    a_end = start / fps + sd.aac_frames((end - start) / fps * arate) * 1024 / arate
+    assert a_end < end / fps
+    assert f"[a0]atrim=start={start / fps:.6f}:end={a_end:.6f}" in graph
     assert "asetpts=PTS-STARTPTS,apad[ao0]" in graph
+
+
+def test_aac_window_is_never_longer_than_the_video():
+    """Окно 10 с при 30 fps = 480000 семплов = 468.75 AAC-кадра: кадр, который через
+    границу, не берётся (замер -segment_time 10 -c copy: 27 мс хвоста)."""
+    arate = int(cfg()["audio_rate"])
+    for frames, fps in ((300, 30.0), (201, 24.0), (450, 30.0), (150, 30.0), (25, 30.0)):
+        samples = frames / fps * arate
+        window = sd.aac_frames(samples) * 1024 / arate
+        assert window <= frames / fps + 1e-9          # аудио не длиннее видео
+        assert samples - window * arate < 1024         # и не короче одного кадра
 
 
 def test_graph_is_one_line():
@@ -96,8 +112,8 @@ def test_cut_cmd_is_one_process_with_all_outputs(tmp_path: Path):
     # scene 1 = frames 100..300 of the chunk, scene 2 = frames 301..601
     assert "[v0]trim=start_frame=100:end_frame=301" in text
     assert "[v1]trim=start_frame=301:end_frame=602" in text
-    assert "atrim=start=4.166667:end=12.541667" in text      # 100/24 .. 301/24
-    assert "atrim=start=12.541667:end=25.083333" in text     # 301/24 .. 602/24
+    assert "atrim=start=4.166667:end=12.529333" in text     # 100/24 .. граница AAC-кадра
+    assert "atrim=start=12.541667:end=25.064333" in text    # 301/24 .. граница AAC-кадра
     assert text.count("fps=30") == 2                        # normalized once, in the cut
     nv = sd.cut_cmd(c, Path("a.mp4"), ROWS, outs, graph, True, 24.0, "h264_nvenc")
     assert nv.count("h264_nvenc") == 2 and cmd.count("h264_nvenc") == 0
@@ -236,3 +252,152 @@ def test_signature_carries_the_cut_version():
     for key in sd.SIGN_KEYS:
         assert f"{key}=" in sig
     assert sd.signature({**c, "crf": int(c["crf"]) + 1}) != sig
+
+
+def scene_list(n: int, frames: int) -> list[dict]:
+    """n scenes of `frames` frames each, contiguous, as the scene list CSV writes them."""
+    return [{"Scene Number": i, "Start Frame": (i - 1) * frames + 1,
+             "End Frame": (i - 1) * frames + frames, "Length (frames)": frames}
+            for i in range(1, n + 1)]
+
+
+def test_long_scene_splits_into_equal_parts():
+    """13.33 s scene at `max_scene_seconds` 10 -> 2 clips of 200 frames, names with suffix."""
+    c = cfg()
+    rows = scene_list(1, 400)
+    clips = sd.clip_rows(rows, c, 30.0)
+    assert [int(r["Length (frames)"]) for r in clips] == [200, 200]
+    assert [int(r["Part"]) for r in clips] == [0, 1]
+    names = [sd.out_name("v", int(r["Scene Number"]), c, int(r["Part"])) for r in clips]
+    assert names == ["v-s001_000.mp4", "v-s001_001.mp4"]
+
+
+def test_scene_shorter_than_min_is_not_cut():
+    c = {**cfg(), "min_scene_seconds": 5.0, "max_scene_seconds": 0}
+    rows = [{"Scene Number": 1, "Start Frame": 1, "End Frame": 120, "Length (frames)": 120},
+            {"Scene Number": 2, "Start Frame": 121, "End Frame": 420, "Length (frames)": 300}]
+    clips = sd.clip_rows(rows, c, 30.0)                      # 4 s + 10 s при 30 fps
+    assert [int(r["Length (frames)"]) for r in clips] == [300]
+    assert int(clips[0]["Part"]) == -1                       # целая сцена: суффикса нет
+    assert sd.out_name("v", int(clips[0]["Scene Number"]), c, -1) == "v-s002.mp4"
+
+
+def test_split_keeps_every_frame_exactly_once():
+    """Parts of a scene tile its frames: the merge offsets are the clip durations, so a
+    part shorter than the scene would leave a hole at the seam."""
+    c = cfg()
+    rows = scene_list(20, 450)                              # 15 s scenes, split into 2
+    clips = sd.clip_rows(rows, c, 30.0)
+    assert len(clips) == 40
+    by_scene: dict[int, list[dict]] = {}
+    for r in clips:
+        by_scene.setdefault(int(r["Scene Number"]), []).append(r)
+    for scene, parts in by_scene.items():
+        src = next(r for r in rows if int(r["Scene Number"]) == scene)
+        assert sum(int(r["Length (frames)"]) for r in parts) == int(src["Length (frames)"])
+        for a, b in zip(parts, parts[1:]):
+            assert int(a["End Frame"]) + 1 == int(b["Start Frame"])
+        assert int(parts[0]["Start Frame"]) == int(src["Start Frame"])
+        assert int(parts[-1]["End Frame"]) == int(src["End Frame"])
+
+
+def test_no_part_is_longer_than_the_limit():
+    """The last part used to carry the remainder of the division: 32055 frames at the VFR
+    59.94 fps, `max_scene_seconds` 10, k = 54, floor span 592 -> the last part 631 frames
+    = 10.53 s, past the limit (measured on `1 (25).mp4`). `span = ceil(Length/k)` gives
+    the remainder to the last part, which is then the shortest of them.
+    """
+    fps = 60000 / 1001
+    c = {**cfg(), "max_scene_seconds": 10.0}
+    rows = [{"Scene Number": 1, "Start Frame": 1, "End Frame": 32055,
+             "Length (frames)": 32055}]
+    clips = sd.clip_rows(rows, c, fps)
+    lengths = [int(r["Length (frames)"]) for r in clips]
+    assert len(clips) == 54
+    assert sum(lengths) == 32055
+    assert max(lengths) <= 10.0 * fps
+
+
+def test_a_part_longer_than_the_limit_is_reported(tmp_path, monkeypatch):
+    """Every clip is measured, and a part must stay inside `max_scene_seconds`: 315 frames
+    at 30 fps = 10.5 s at the limit 10 s is a problem, 300 frames = 10 s is not."""
+    import yofunscripter.pipeline.funscript_concat as fcon
+
+    c = {**cfg(), "max_scene_seconds": 10.0}
+    fields = {"fps": 30.0, "pix_fmt": "yuv420p", "timescale": int(c["timescale"]),
+              "frames": 315, "start_ms": 0.0, "acodec": c["audio_codec"],
+              "sample_rate": int(c["audio_rate"]), "channels": int(c["audio_channels"]),
+              "audio_ms": 10480, "video_ms": 10500, "duration_ms": 10500}
+    monkeypatch.setattr(fcon, "probe", lambda path, cfg: dict(fields))
+    monkeypatch.setattr(sd, "keyframes", lambda cfg, path: [0.0, 2.0, 4.0])
+    monkeypatch.setattr(sd, "min_dts", lambda cfg, path: 0.0)
+    monkeypatch.setattr(sd, "box_order", lambda path: ["ftyp", "moov", "mdat"])
+    clip = tmp_path / "v-s001_000.mp4"
+    clip.write_bytes(b"")
+    _, problems = sd.check_clips(c, [(clip, 315)], 30)
+    assert any("max_scene_seconds" in line for line in problems)
+    fields.update(frames=300, video_ms=10_000, audio_ms=9_980, duration_ms=10_000)
+    _, problems = sd.check_clips(c, [(clip, 300)], 30)
+    assert problems == []
+
+
+def vfr_times() -> list[float]:
+    """The pts map of `1 (17).mp4` (VFR): 270 frames at the avg 24.073 fps, then regions at
+    30 fps, keyframes every 90 frames = 3.003 s. The border frame 348 lives at pts 12.429 s."""
+    times = [i / 24.073 for i in range(270)]
+    times += [9.826478 + (i - 270) / 30.0 for i in range(270, 600)]
+    return times
+
+
+def test_window_frames_count_the_window_by_time():
+    """The `fps` filter writes frames by the TIME of the window, so the expected count comes
+    from the pts map: the 103-frame window of `1 (17)-s016` is 3.43 s of 30 fps = 103 frames,
+    while `Length * target_fps / avg_fps` = 128 frames (measured diff 37, tolerance 2).
+    """
+    times = vfr_times()
+    assert sd.window_frames(times, 348, 103, 30, 24.073) == 103
+    # the slow region duplicates frames at the target: 100 frames of 24.07 fps = 4.15 s = 125
+    assert sd.window_frames(times, 100, 100, 30, 24.073) == 125
+    # window past the end of the file: the last frame lives as long as the one before it
+    last = len(times) - 10
+    assert sd.window_frames(times, last, 20, 30, 24.073) == round(
+        (times[-1] + (times[-1] - times[-2]) - times[last]) * 30)
+    # no pts map (ffprobe failed): the avg-fps formula
+    assert sd.window_frames([], 0, 100, 30, 24.073) == round(100 * 30 / 24.073)
+
+
+def test_chunk_seek_is_the_pts_of_the_border_frame(tmp_path, repo_layout):
+    """`-ss` must land on a keyframe at or BEFORE the pts of the border frame. On VFR the
+    avg-fps time of frame 348 is 14.54 s, and the last keyframe <= that is 12.829 s = frame
+    360 = AFTER the border: `max(0, ...)` clamps the window to the keyframe, the clip starts
+    12 frames late and comes out 91 frames for a 103-frame scene (measured `1 (17).mp4`).
+    """
+    c = cfg()
+    times = vfr_times()
+    keys = [(6.823478, 180), (9.826478, 270), (12.829478, 360), (15.832478, 450)]
+    rows = [{"Scene Number": 16, "Start Frame": 349, "End Frame": 451,
+             "Length (frames)": 103}]
+    ch = sd.plan_chunks(c, Path("v.mp4"), rows, tmp_path, 24.073, "libx264", True, 0.0,
+                        keys, times)[0]
+    assert ch.seek_s == 9.826478 and ch.base_frame == 270
+    assert ch.rows[0]["Start Frame"] - 1 == 348 - 270        # the window starts at the border
+    assert ch.rows[0]["End Frame"] - ch.rows[0]["Start Frame"] + 1 == 103
+    # without the pts map the avg-fps estimate is used, and the base lands past the border
+    old = sd.plan_chunks(c, Path("v.mp4"), rows, tmp_path, 24.073, "libx264", True, 0.0,
+                         keys)[0]
+    assert old.base_frame == 360 and old.rows[0]["Start Frame"] == 1
+
+
+def test_parts_get_their_own_chunk_names(tmp_path: Path, repo_layout):
+    """plan_chunks writes the suffix: the sidecar of a part is found by the clip name."""
+    c = cfg()
+    clips = sd.clip_rows(scene_list(20, 450), c, 30.0)
+    pts = key_list(400)
+    chunks = sd.plan_chunks(c, Path("v.mp4"), clips, tmp_path / "out", 30.0, "libx264",
+                            True, 0.0, pts)
+    names = [p.name for ch in chunks for p in ch.out_paths]
+    assert len(set(names)) == len(clips)
+    assert "v-s001_000.mp4" in names and "v-s001_001.mp4" in names
+    assert sum(len(ch.rows) for ch in chunks) == len(clips)
+    # each chunk stays under the max_outputs limit, so the command fits CreateProcess
+    assert all(len(ch.rows) <= int(c["max_outputs"]) for ch in chunks)

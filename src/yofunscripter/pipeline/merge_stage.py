@@ -24,7 +24,8 @@ from .funscript_common import write_rows
 from .funscript_concat import (check_concat_inputs, check_final, concat, probe)
 from .funscript_merge import (load_order, merged_gap_check, merge_segments, merged_payload,
                               write_merged)
-from .funscript_select import (SELECTION_COLUMNS, SORT_LABEL_KEYS, SORT_TICK_RATE, select)
+from .funscript_select import (SELECTION_COLUMNS, SORT_LABEL_KEYS, SORT_TICK_RATE, scene_of,
+                               select)
 from .funscript_video import SUMMARY_COLUMNS
 from .paths import layout
 from .progress import ProgressMeter
@@ -189,7 +190,10 @@ def _run(cfg: dict, opts: MergeOptions, *, on_progress=None, on_log=None,
         clip = Path(r["clip"])
         info = probe(clip, cfg)
         infos.append((clip, info))
-        encoded[r["name"]] = int(info["duration_ms"])
+        # оффсет следующего клипа = видеодлительность этого: concat copy кладёт потоки
+        # подряд по видеопотоку, контейнер клипа с хвостом (duration_ms) сдвигал бы скрипт
+        # вперёд на 27 мс на каждый шов (замер: 7783 мс на 145 клипов)
+        encoded[r["name"]] = int(info["video_ms"])
         if meter is not None:
             meter.set(r["name"], PROBE_WEIGHT * dur_s[r["name"]])
         summary.append({"order": r["order"], "name": r["name"], "segment_out": str(clip),
@@ -239,9 +243,20 @@ def _run(cfg: dict, opts: MergeOptions, *, on_progress=None, on_log=None,
     if not opts.no_check:
         results = check_payload(payload, final_ms, cfg, target, skip_gaps=True)
         results.append(merged_gap_check(merged, segments, cfg))
-        results += check_final(target, cfg, len(segments))
+        results += check_final(target, cfg, len(segments), expected_ms=sum(encoded.values()))
         results.append((int(merged[-1]["ms"]) == final_ms,
                         f"last tick {merged[-1]['ms']} = video duration {final_ms} ms"))
+        # куски одной сцены идут подряд: сцены длиннее `max_scene_seconds` режутся на
+        # куски, и склейка обязана взять их все рядом, иначе фильм теряет кадр сцены, а
+        # скрипт — её движение (дыра на шве)
+        groups: dict[str, list[int]] = {}
+        for r in kept:
+            groups.setdefault(scene_of(r["name"]), []).append(int(r["order"]))
+        broken = {k: v for k, v in groups.items()
+                  if v != list(range(min(v), min(v) + len(v)))}
+        results.append((not broken,
+                        f"parts of a scene are adjacent ({len(groups)} scenes, "
+                        f"broken {len(broken)})"))
         src_ticks = sum(len(s["ticks"]) for s in segments)
         drops = sum(int(s.get("seam_drop", 0)) for s in segments)
         added = sum(int(s.get("seam_phase", 0)) for s in segments)

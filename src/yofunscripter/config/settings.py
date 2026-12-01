@@ -35,6 +35,14 @@ DEFAULT_MIN_WAVES = 3
 DEFAULT_MAX_WAVES = 0
 DEFAULT_RESULT_NAME = "result"
 DEFAULT_PATTERN = "*.mp4"
+#: Clip length of stage 1: a scene shorter than 3 s is not cut (stage 2 cannot build a
+#: track on it, stage 3 does not take clips of 3 s), and a scene is split into clips of
+#: 10 s. The numbers of `configs/scenes.yaml` are the defaults of the CLI run, the fields
+#: of the scenes card override them, and the signature of the cut carries them (recut).
+DEFAULT_MIN_SCENE_SECONDS = 3.0
+DEFAULT_MAX_SCENE_SECONDS = 10.0
+#: A spinbox of seconds: 10 minutes is the longest scene of a movie, 600 keeps the box sane.
+MAX_SCENE_SECONDS_LIMIT = 600.0
 
 
 @dataclass
@@ -62,6 +70,12 @@ class Settings:
     #: Stage 1: source videos, no default (the user picks the folder).
     scenes_in: str = ""
     scenes_out: str = ""
+    #: Stage 1: length of the clip. 0 = no limit. A scene shorter than
+    #: `min_scene_seconds` is not cut, a scene longer than `max_scene_seconds` is split
+    #: into clips of equal length (`sexy-s014_000.mp4`), so the merge has clips it can
+    #: play and a script that ends with the movie.
+    min_scene_seconds: float = DEFAULT_MIN_SCENE_SECONDS
+    max_scene_seconds: float = DEFAULT_MAX_SCENE_SECONDS
     #: Stage 2: clips (the scenes folder by default) and the sidecar folder.
     scripts_in: str = ""
     scripts_out: str = ""
@@ -110,6 +124,10 @@ def load_settings(path: Path) -> Settings:
         default = getattr(settings, key)
         if type(value) is type(default):
             setattr(settings, key, value)
+        elif isinstance(default, float) and isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            # a settings file may carry `10` where the default is `10.0`
+            setattr(settings, key, float(value))
     if settings.theme not in THEMES:
         settings.theme = DEFAULT_THEME
     if settings.language not in SUPPORTED_LANGUAGES:
@@ -122,6 +140,10 @@ def load_settings(path: Path) -> Settings:
     settings.threads = max(1, min(64, int(settings.threads)))
     settings.min_waves = max(0, int(settings.min_waves))
     settings.max_waves = max(0, int(settings.max_waves))
+    settings.min_scene_seconds = max(0.0, min(MAX_SCENE_SECONDS_LIMIT,
+                                              float(settings.min_scene_seconds)))
+    settings.max_scene_seconds = max(0.0, min(MAX_SCENE_SECONDS_LIMIT,
+                                              float(settings.max_scene_seconds)))
     # An empty name would write `/.mp4`, a pattern without the star matches nothing.
     settings.result_name = settings.result_name.strip() or DEFAULT_RESULT_NAME
     for key in ("pattern_scenes", "pattern_clips"):

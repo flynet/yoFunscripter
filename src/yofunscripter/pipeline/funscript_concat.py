@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -58,6 +59,9 @@ def probe(path: Path, cfg: dict) -> dict:
         "duration_ms": int(round(float(j["format"]["duration"]) * 1000)),
         # длительность видеопотока = кадры / кадр/с; format duration длиннее на AAC-прайминг
         "video_ms": int(round(frames * 1000 / r_fps)) if r_fps > 0 and frames > 0 else 0,
+        # старт видеопотока: клип, где видео позже аудио, даёт дыру на шве склейки
+        "start_ms": int(round(float(v.get("start_time", 0) or 0) * 1000)),
+        "audio_ms": int(round(float(a["duration"]) * 1000)) if a and a.get("duration") else 0,
         "frames": frames,
         "fps": fraction(v.get("avg_frame_rate") or v.get("r_frame_rate", "")),
         "r_fps": r_fps,
@@ -241,6 +245,10 @@ def check_concat_inputs(infos: list[tuple[Path, dict]], cfg: dict) -> list[str]:
     problems = []
     fps = int(cfg["target_fps"])
     w, h = int(cfg["target_width"]), int(cfg["target_height"])
+    # допуск хвоста = один AAC-кадр, округлённый вверх (21.33 мс при 48 кГц = 22):
+    # клип реза даёт хвост 0, 27 мс внешней сегментации (`-segment_time 10 -c copy`)
+    # уже выходит за допуск
+    tail_tol = math.ceil(1024000 / int(cfg["audio_rate"]))
     for clip, info in infos:
         name = clip.name
         if info["vcodec"] != "h264":
@@ -263,12 +271,16 @@ def check_concat_inputs(infos: list[tuple[Path, dict]], cfg: dict) -> list[str]:
             elif info["sample_rate"] != int(cfg["audio_rate"]) or info["channels"] != 2:
                 problems.append(f"{name}: аудио {info['sample_rate']} Гц {info['channels']} кан. "
                                 f"!= {cfg['audio_rate']} stereo")
+        # хвост: контейнер длиннее видеопотока. Клип реза сцены даёт хвост 0 (окно atrim
+        # округлено вниз до AAC-кадра), и клип с хвостом — дыра PTS на каждом шве
         tail = info["duration_ms"] - info["video_ms"]
-        if tail > 25:
-            # AAC-хвост: склейка меряет контейнер, и каждый шве добавляет дыру в PTS
+        if tail > tail_tol:
             problems.append(f"{name}: контейнер длиннее видео на {tail} мс "
-                            f"(хвост аудио: клип старого реза или VFR-источник — "
+                            f"(хвост аудио: клип старого реза или внешняя сегментация — "
                             f"перережьте стадию 1)")
+        if info["start_ms"] > tail_tol:
+            problems.append(f"{name}: видео начинается на {info['start_ms']} мс "
+                            f"(клип должен начинаться на 0)")
     return problems
 
 
@@ -323,19 +335,20 @@ def packets_monotonic(path: Path, cfg: dict) -> tuple[bool, str]:
                 f"дыр > 3 кадров {seams}, максимальный интервал {worst} мс")
 
 
-def check_final(video: Path, cfg: dict, segments: int = 1) -> list[tuple[bool, str]]:
-    """Финальный mp4: целевые параметры, длительность видеопотока, PTS.
+def check_final(video: Path, cfg: dict, segments: int = 1,
+               expected_ms: "int | None" = None) -> list[tuple[bool, str]]:
+    """Финальный mp4: целевые параметры, длительность видеопотока, PTS и длина по клипам.
 
-    Клипы обрезаны в резе (контейнер клипа == видеопоток: apad + -shortest), concat copy тянет
-    только AAC-прайминг первого клипа (<= 21.3 мс), поэтому допуск 25 мс. Энкод сегментов
-    (`funscript_video.py`, `-shortest`) добавляет округление до AAC-кадра на каждый сегмент
-    (<= 21.3 мс), и хвосты складываются: допуск 25 + 22*(N-1). Клип с хвостом больше
-    допустимого (`check_concat_inputs` меряет каждый клип) в сумме даёт больше 22 мс на
-    сегмент, и проверка его видит.
+    Клипы реза сцены дают хвост 0 (окно atrim округлено вниз до AAC-кадра), concat copy
+    склеивает контейнеры подряд, поэтому финал = сумма видеодлительностей клипов
+    (`expected_ms`), допуск один кадр. Старый допуск `25 + 22*(N-1)` легализовал хвост
+    каждого клипа: замер 145 клипов — скрипт 6 618 303 мс против видео 6 626 086 мс,
+    разница 7783 мс, плеер идёт после конца скрипта.
     """
     info = probe(video, cfg)
     fps = int(cfg["target_fps"])
-    tail_tol = 25 + 22 * max(int(segments) - 1, 0)
+    tail_tol = math.ceil(1024000 / int(cfg["audio_rate"]))
+    frame_tol = int(round(1000 / fps))
     out = [
         # avg_frame_rate = кадры / stream duration, а stream duration длиннее на прайминг
         # AAC, поэтому правильная проверка — объявленный r_frame_rate
@@ -355,6 +368,12 @@ def check_final(video: Path, cfg: dict, segments: int = 1) -> list[tuple[bool, s
          f"формат {info['duration_ms']} мс (разница {info['duration_ms'] - info['video_ms']} мс "
          f"= AAC-прайминг, допуск {tail_tol})"),
     ]
+    if expected_ms is not None:
+        # скрипт и видео одного финала: сумма клипов = длительность файла, допуск кадр
+        diff = info["duration_ms"] - int(expected_ms)
+        out.append((abs(diff) <= frame_tol,
+                    f"формат {info['duration_ms']} мс = сумма клипов {int(expected_ms)} мс "
+                    f"(разница {diff} мс, допуск {frame_tol})"))
     ok, line = packets_monotonic(video, cfg)
     out.append((ok, f"PTS: {line}"))
     return out

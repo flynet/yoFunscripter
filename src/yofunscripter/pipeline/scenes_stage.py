@@ -46,6 +46,10 @@ class ScenesOptions:
     limit: int = 0
     no_check: bool = False
     device: str = "auto"
+    #: Length of the clip: 0 = no limit. The scene shorter than `min_scene_seconds` is
+    #: not cut, the scene longer than `max_scene_seconds` is split into equal clips.
+    min_scene_seconds: float = 0.0
+    max_scene_seconds: float = 10.0
 
 
 def load_scenes_config(cfg_path: Path | None = None) -> dict:
@@ -71,6 +75,15 @@ def cut_vcodec(cfg: dict, device: str) -> tuple[str, str]:
     return "libx264", tr("cut_cpu")
 
 
+def apply_lengths(cfg: dict, opts: ScenesOptions) -> dict:
+    """Length of the clip comes from the settings of the scenes card, not from the config:
+    the signature of the cut carries these two numbers, so changing them recuts the clips.
+    """
+    cfg["min_scene_seconds"] = max(0.0, float(opts.min_scene_seconds))
+    cfg["max_scene_seconds"] = max(0.0, float(opts.max_scene_seconds))
+    return cfg
+
+
 def duration_s(cfg: dict, video: Path) -> float:
     """Duration of a source video in seconds (ffprobe, no decoding)."""
     proc = bg_run([cfg["ffprobe"], "-v", "error", "-show_entries", "format=duration",
@@ -89,6 +102,7 @@ def duration_s(cfg: dict, video: Path) -> float:
 
 def plan(cfg: dict, opts: ScenesOptions, scenes_dir: Path) -> list[dict]:
     """Dry plan: what each video will do (detect / cut / skip), same rules as the CLI."""
+    cfg = apply_lengths(cfg, opts)
     videos = list_videos(opts)
     rows = []
     for v in videos:
@@ -115,6 +129,7 @@ def run(cfg: dict, opts: ScenesOptions, *, on_progress=None, on_log=None,
     `Cancelled` leaves the stage at the next loop boundary, so nothing is written after
     the stop.
     """
+    cfg = apply_lengths(cfg, opts)
     videos = list_videos(opts)
     if not videos:
         raise ValueError(tr("no_videos", dir=opts.source, pattern=opts.pattern))

@@ -24,6 +24,34 @@ State of the project, in the order of what is left.
   nothing): the path is unit-tested, and it has not been run against real clips in this app
   — the design and the numbers are measured in `D:\Java\yolo` (concat copy of normalized
   clips, dts of the final = 0, container tail = AAC priming only).
+- **Scene lengths (min / max) end to end on a real source.** `1 (25).mp4` (605 s, VFR 59.94 fps)
+  with `min_scene_seconds` 3.0 / `max_scene_seconds` 10.0: 11 scenes → 64 clips (5 whole scenes,
+  59 parts `name-sNNN_MMM.mp4`), every clip measured: tail 0, start 0, frame count of the window
+  exact, nothing shorter than 3 s, longest part 9.9 s. The last part of a split scene used to
+  carry the remainder of `Length // k` and came out 10.5 s at the 10 s limit, so the part is
+  `ceil(Length / k)` frames (`CUT_VERSION = 4`) and `check_clips` reports a part past the limit.
+  Stage 2 on those 64 clips: 59 sidecars written, 5 `empty`
+  (`low_amplitude,low_coverage,no_periodicity,weak_detections`), 0 errors, 460 s on the CPU.
+  Stage 3 on 59 clips: 32 checks `PASS`, 0 fails, container 581288 ms against the sum of the
+  clip video durations 581286 ms (2 ms), last tick 581288 = container, the parts of every scene
+  are adjacent in the merged order. The selection thresholds are per scene: the waves of a scene
+  are the sum of the waves of its parts, so a scene enters the merge with all its parts or with
+  none (the per-clip filter dropped one part and made a hole at the seam).
+- **VFR sources: the cut window is measured by pts, and `-ss` lands on the pts of the border.**
+  `1 (17).mp4` (741.7 s, avg 24.073 fps, keyframes every 90 frames) with 3.0 / 10: the clip of
+  scene 16 came out 91 frames for a 103-frame scene. Two formulas were wrong. The expected frame
+  count was `Length * target_fps / avg_fps` = 128, while the `fps` filter writes frames by the
+  TIME of the window (the scene runs at 30 fps locally, 3.43 s = 103 frames), so `window_frames`
+  counts the window in the pts map (`frame_times`). And `-ss` sought the keyframe at
+  `start_time + start0 / fps` = 14.54 s, whose last keyframe (12.829 s) is frame 360, AFTER the
+  border frame 348 (pts 12.429 s): `max(0, ...)` clamped the window to the keyframe, so the clip
+  started 12 frames late. `plan_chunks` seeks by `times[start0]`, which puts the base at or
+  before the border (`CUT_VERSION = 5`). Re-cut: 88 clips (68 parts), every clip measured — tail
+  0, start 0, frame count of the window exact (diff 0), longest 9933 ms at the 10 s limit,
+  shortest 3100 ms. Stage 2 on 88 clips: 68 sidecars, 20 `empty`, 0 errors, 490 s on the CPU.
+  Stage 3 on 56 kept clips: 32 checks `PASS`, 0 fails, container 464955 ms = the sum of the clip
+  video durations 464933 + 22 ms (the AAC priming), last tick 464955 = container, the parts of
+  every scene are adjacent (`broken {}`).
 - **Cancel** in the window (offscreen, Qt only, no CPU work): each card has the square
   (`QPushButton#mediaDanger`) in the top right corner of its title line, it is enabled
   only while a run is going, `_cancel()` with no worker does nothing, and `_cancelled`
@@ -31,7 +59,7 @@ State of the project, in the order of what is left.
   the buttons. Cancel kills the registered ffmpeg children and stops the stage at the
   loop boundaries (video, clip, progress hook); the detect pass of stage 1 decodes
   in-process (PySceneDetect), so it is not interruptible — the stage stops right after it.
-- 81 unit tests pass (0.7 s, no ffmpeg, no torch): settings (atomic save, backup,
+- 119 unit tests pass (2 s, no ffmpeg, no torch): settings (atomic save, backup,
   clamping, the default theme `neon`), the updater (release parsing, version compare,
   SHA-256, resume of a partial download, `Cancelled` out of the download loop with the
   bytes on disk kept), the language catalogues (same keys, same placeholders, no code words
@@ -39,9 +67,12 @@ State of the project, in the order of what is left.
   `.funscript` pairing rule (paired by name, missing counted, an older file rejected and
   named with the stage that fixes it), the progress meter,
   the cut graph (one split, frame trim, normalization to the target, NVENC session limit,
-  one thread per x264 encoder), the merge selection (filters, five order modes,
-  reproducible random), the clip rules the merge refuses (`check_concat_inputs`), the
-  concat list written in the work dir with the clips read in place, the cancel token
+  one thread per x264 encoder, a part of a split scene inside `max_scene_seconds`), the merge
+  selection (filters, five order modes, the scene as the unit of the thresholds — a split scene
+  is taken with all its parts or with none, and its parts stay adjacent in the merged order),
+  reproducible random), the clip rules the merge refuses (`check_concat_inputs`), the length of
+  the merged file against the sum of the clips, the concat list written in the work dir with the
+  clips read in place, the cancel token
   (kill of live children, `Cancelled` out of the ffmpeg runner), the packaged layout.
 - **The window, checked offscreen** (`tools/smoke_window.py`): the default theme is neon
   (window palette read `#0e0e1a`), the default language is English, every control has a

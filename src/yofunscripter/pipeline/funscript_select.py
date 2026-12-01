@@ -13,14 +13,20 @@
 (6 принятых экстремумов), но сетка фазы по медиане 120 мс даёт 7.96 тиков/с — плотность
 как у самого быстрого клипа склейки, и график в начале круче, чем в середине. `wave_rate`
 остаётся в сайдкаре и в проверке (он = волны / длительность), порядок по нему больше не
-считается. Отбор: `waves >= min_waves` (клипы без волн отсекаются), `waves <= max_waves`
-(0 = верхнего порога нет). Пустой sidecar (0 тиков) отсекается отдельно.
+считается.
+
+Отбор тоже групповой: пороги `min_waves` / `max_waves` (0 = верхнего порога нет) и
+проверка на пустой sidecar применяются к сцене целиком (сумма волн и тиков её кусков),
+поэтому куски сцены либо попадают в склейку все, либо не попадают ни один. Порог по
+одному куску выкидывал середину сцены и делал дыру на шве: склейка теряла кадр сцены,
+а скрипт — её движение, и часть сцены оставалась незадействованной.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -46,6 +52,22 @@ SORT_LABEL_KEYS = {
 }
 
 
+#: Кусок сцены: `sexy-s014_001`. Целая сцена (`sexy-s014`) не имеет суффикса.
+PART_SUFFIX = re.compile(r"^(.+-s\d+)_(\d{3})$")
+
+
+def scene_of(name: str) -> str:
+    """Куски одной сцены получают один ключ (`sexy-s014_001` -> `sexy-s014`).
+
+    Сцены длиннее `max_scene_seconds` режутся на куски, и куски одной сцены — один
+    непрерывный план фильма. Сортировка по `tick_rate` разбросала бы их по всей склейке
+    (кадр сцены кончается, а следующий её кусок встает в другом месте фильма), поэтому
+    порядок считается по группе кусков, а внутри группы куски идут по номеру.
+    """
+    m = PART_SUFFIX.match(name)
+    return m.group(1) if m else name
+
+
 def order_kept(kept: list[dict], sort_mode: str) -> None:
     """Порядок отобранных клипов по `sort_mode` (ряд перезаписывается на месте).
 
@@ -53,21 +75,36 @@ def order_kept(kept: list[dict], sort_mode: str) -> None:
     `waves_asc` / `waves_desc` = по числу волн; `keep` = порядок имён; `random` =
     перемешивание, посев = имена клипов, поэтому повторный прогон той же папки даёт
     ту же последовательность (selection.csv фиксирует порядок).
+
+    Куски одной сцены не разрываются: группа кусков идёт подряд, порядок группы =
+    средняя плотность (сумма волн) группы, порядок кусков внутри = их номер.
     """
-    if sort_mode == SORT_TICK_RATE:
-        kept.sort(key=lambda r: (r["tick_rate"], r["name"]))
-    elif sort_mode == SORT_WAVES_ASC:
-        kept.sort(key=lambda r: (r["waves"], r["tick_rate"], r["name"]))
-    elif sort_mode == SORT_WAVES_DESC:
-        kept.sort(key=lambda r: (-r["waves"], -r["tick_rate"], r["name"]))
-    elif sort_mode == SORT_KEEP:
-        kept.sort(key=lambda r: r["name"])
-    elif sort_mode == SORT_RANDOM:
-        kept.sort(key=lambda r: r["name"])
-        rng = random.Random("|".join(r["name"] for r in kept))
-        rng.shuffle(kept)
-    else:
+    if sort_mode not in SORT_MODES:
         raise ValueError(f"sort_mode {sort_mode} не из {SORT_MODES}")
+    groups = group_of(kept)
+    if sort_mode == SORT_TICK_RATE:
+        keys = {s: (sum(r["tick_rate"] for r in p) / len(p), min(r["name"] for r in p))
+                for s, p in groups.items()}
+        order = sorted(groups, key=lambda s: (keys[s][0], keys[s][1]))
+    elif sort_mode == SORT_WAVES_ASC:
+        keys = {s: (sum(r["waves"] for r in p),
+                    sum(r["tick_rate"] for r in p) / len(p), min(r["name"] for r in p))
+                for s, p in groups.items()}
+        order = sorted(groups, key=lambda s: keys[s])
+    elif sort_mode == SORT_WAVES_DESC:
+        keys = {s: (-sum(r["waves"] for r in p),
+                    -sum(r["tick_rate"] for r in p) / len(p), min(r["name"] for r in p))
+                for s, p in groups.items()}
+        order = sorted(groups, key=lambda s: keys[s])
+    elif sort_mode == SORT_KEEP:
+        order = sorted(groups, key=lambda s: min(r["name"] for r in groups[s]))
+    else:                                             # SORT_RANDOM
+        order = sorted(groups, key=lambda s: min(r["name"] for r in groups[s]))
+        rng = random.Random("|".join(r["name"] for r in kept))
+        rng.shuffle(order)
+    kept.clear()
+    for s in order:
+        kept.extend(groups[s])
 
 
 
@@ -78,6 +115,36 @@ def read_sidecar(sidecar: Path) -> dict:
     return {"waves": int(meta.get("waves", 0)),
             "wave_rate": float(meta.get("wave_rate", 0.0)),
             "ticks": len(payload.get("actions") or [])}
+
+
+def group_of(rows: list[dict]) -> dict[str, list[dict]]:
+    """Строки отбора, собранные по сценам (ключ = `scene_of`, куски по номеру)."""
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        groups.setdefault(scene_of(r["name"]), []).append(r)
+    for parts in groups.values():
+        parts.sort(key=lambda r: r["name"])           # `_000`, `_001`, ...
+    return groups
+
+
+def group_reason(parts: list[dict], min_waves: int, max_waves: int) -> str:
+    """Почему сцена целиком не попадает в склейку (пусто / ниже порога / выше порога).
+
+    Пороги смотрят на сумму волн и тиков всех кусков сцены: `min_waves = 3` при сцене,
+    разрезанной на три куска по 2 волны, — это сцена с 6 волнами, и она остаётся в
+    склейке. Порог по куску выкинул бы один из них, и на шве получилась бы дыра: кадр
+    есть, движения нет. Пустой кусок (0 тиков) убирает всю сцену: склейка не может
+    поставить клип без скрипта между её кусками (шов без тиков ломает фазу).
+    """
+    waves = sum(int(r["waves"]) for r in parts)
+    if any(int(r["ticks"]) == 0 for r in parts):
+        # пустой клип между кусками сцены: склейка не может поставить видео без скрипта
+        return "empty_script"
+    if waves < min_waves:
+        return f"waves {waves} < min {min_waves}"
+    if max_waves > 0 and waves > max_waves:
+        return f"waves {waves} > max {max_waves}"
+    return ""
 
 
 def select(sidecars: list[Path], min_waves: int, max_waves: int,
@@ -93,13 +160,12 @@ def select(sidecars: list[Path], min_waves: int, max_waves: int,
                "tick_rate": round(info["ticks"] / (duration_ms / 1000), 3) if duration_ms else 0.0,
                "duration_ms": duration_ms, "ticks": info["ticks"],
                "status": "kept", "reason": ""}
-        if info["ticks"] == 0:
-            row["status"], row["reason"] = "skip", "empty_script"
-        elif info["waves"] < min_waves:
-            row["status"], row["reason"] = "skip", f"waves {info['waves']} < min {min_waves}"
-        elif max_waves > 0 and info["waves"] > max_waves:
-            row["status"], row["reason"] = "skip", f"waves {info['waves']} > max {max_waves}"
         rows.append(row)
+    for parts in group_of(rows).values():
+        reason = group_reason(parts, min_waves, max_waves)
+        if reason:
+            for r in parts:
+                r["status"], r["reason"] = "skip", reason
     kept = [r for r in rows if r["status"] == "kept"]
     order_kept(kept, sort_mode)
     for i, r in enumerate(kept, 1):
