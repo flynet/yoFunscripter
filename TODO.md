@@ -152,8 +152,12 @@ State of the project, in the order of what is left.
   disk stops stage 2 with the message naming the path. `pytest` is 124 passed, and `best.pt`
   is left only in the entries above, which measure the builds of `v1.0.0`-`v1.1.0`.
   `dist\selftest\selftest.exe` prints `model model_v1.pt 5550533 classes 5 optional` and `model
-  model_v2.pt 5550533 classes 5 default`, `OK`. **Not measured yet:** the CUDA installer of the two
-  models (`build.ps1 -Cuda` + `tools\publish_upload.ps1`) and the stages inside the packaged app.
+  model_v2.pt 5550533 classes 5 default`, `OK`. `build.ps1 -Cuda` is measured: the CUDA build of
+  `1.2.0` is `dist\install\YoFunscripter-Setup-1.2.0.exe` of `1803.9` MB with SHA-256
+  `723c1884b90b4acd17370e36ebcc417dcf5d50818b270bcd047c28ea171e015f`, uploaded to the release `v1.2.0`
+  with its `.sha256` (`tools\publish_upload.ps1`); `cudart64_12.dll` is in the build, and both models of
+  `5 550 533` bytes are in `_internal\models`. **Not measured yet:** the stages inside the packaged app
+  and its install on a clean machine.
 
 - **Which model of the build is the stronger one.** Both weights are one architecture: `2 555 512`
   parameters, `5 550 533` bytes, 5 classes, `imgsz 1024`, one `data.yaml`, so the inference costs
