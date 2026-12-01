@@ -26,7 +26,9 @@ carries no word **Console**. **Help** opens the issues page of this repository, 
 
 - Windows 10/11 x64. FFmpeg and FFprobe are bundled, and the program uses only that copy:
   the `ffmpeg` of the machine is never started, even when one is in `PATH`.
-- A YOLO model `best.pt` is bundled; another model can be picked in the settings.
+- The YOLO models `model_v2.pt` (the default) and `model_v1.pt` are bundled in
+  `_internal\models`; an empty model field runs `model_v2.pt`. **Browse** picks any `.pt`
+  file of the machine, **Default model** returns `model_v2.pt`.
 
 ## Install
 
@@ -47,9 +49,11 @@ SHA-256 and runs it silently.
 ## Use
 
 **Settings** — language (English default, Russian), colour scheme (neon default), jobs,
-threads, device (`auto` / `cpu` / `cuda`), model file. They are applied by **Save**
-(written to `%APPDATA%\YoFunscripter\settings.json`); **Revert** takes the saved values
-back, **Restart** restarts the app so the language and the scheme are applied.
+threads, device (`auto` / `cpu` / `cuda`), model file (empty = `model_v2.pt`; **Default
+model** returns it). They are applied by **Save** (written to
+`%APPDATA%\YoFunscripter\settings.json`); **Revert** takes the saved values back,
+**Restart** restarts the app so the language and the scheme are applied. A finished
+`.funscript` is reused whatever the model is, so a new model needs **Do it again**.
 
 **Cut scenes** — source folder (pick it), output folder (default `scenes`), file pattern,
 jobs, Start.

@@ -65,7 +65,7 @@ class Settings:
     force: bool = False
     #: Skip the checks of the merged script and of the final video.
     no_check: bool = False
-    #: YOLO weights chosen by the user, `""` is the bundled `models/best.pt`.
+    #: YOLO weights chosen by the user, `""` is the bundled `models/model_v2.pt`.
     model_path: str = ""
     #: Stage 1: source videos, no default (the user picks the folder).
     scenes_in: str = ""

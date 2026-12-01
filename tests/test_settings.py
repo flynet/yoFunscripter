@@ -16,6 +16,7 @@ def test_defaults(tmp_path):
     assert s.jobs == 1 and s.threads == 1
     assert s.min_waves == 3 and s.max_waves == 0
     assert s.sort_mode == "tick_rate"
+    # `""` is the model of the build, `models/` + DEFAULT_MODEL (see test_paths)
     assert s.model_path == ""
     assert s.scenes_in == ""
 

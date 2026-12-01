@@ -2,7 +2,7 @@
 
 Three roots, resolved once per run:
 
-  - `resource_root()` — bundled read-only data (configs, default model, bin/ffmpeg).
+  - `resource_root()` — bundled read-only data (configs, models, bin/ffmpeg).
     Under PyInstaller onedir this is `_MEIPASS` (`<install>/_internal`), in a source
     checkout it is the repo root.
   - `app_root()` — the writable install directory: default `scenes/`, `scripts/`,
@@ -19,6 +19,8 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from ..config.constants import DEFAULT_MODEL, MODELS_DIR
 
 APP_NAME = "YoFunscripter"
 
@@ -52,7 +54,7 @@ class Layout:
     scripts_dir: Path    # stage 2 output (.funscript sidecars)
     result_dir: Path     # stage 3 output
     work_dir: Path       # pipeline artifacts (track.csv, segments, reports)
-    model_path: Path     # YOLO weights, default bundled models/best.pt
+    model_path: Path     # YOLO weights, default bundled models/model_v2.pt
     ffmpeg_bin: str      # bundled bin/ffmpeg.exe resolved to an absolute path
     ffprobe_bin: str
 
@@ -79,7 +81,7 @@ def configure(root: Path | None = None, *, scenes_dir: Path | None = None,
         scripts_dir=Path(scripts_dir) if scripts_dir else root / "scripts",
         result_dir=Path(result_dir) if result_dir else root / "result",
         work_dir=Path(work_dir) if work_dir else root / "work",
-        model_path=Path(model_path) if model_path else res / "models" / "best.pt",
+        model_path=Path(model_path) if model_path else res / MODELS_DIR / DEFAULT_MODEL,
         ffmpeg_bin=_resolve_bin(ffmpeg_bin, res, "ffmpeg.exe"),
         ffprobe_bin=_resolve_bin(ffprobe_bin, res, "ffprobe.exe"),
     )
@@ -150,7 +152,7 @@ def model_path(cfg: dict) -> Path:
     """Weights из configs/funscript.yaml: relative путь ищет в бандле, потом в install dir.
 
     GUI перекрывает модель значением из настроек (абсолютный путь), CLI-прогон yolo
-    использует этот резолвер, чтобы `weights: models/best.pt` работал и в exe, и в
+    использует этот резолвер, чтобы `weights: models/model_v2.pt` работал и в exe, и в
     исходном checkout.
     """
     w = Path(str(cfg["weights"]))

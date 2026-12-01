@@ -1,12 +1,21 @@
-"""Layout: the defaults of the stages are subfolders of the install dir, overrides win."""
+"""Layout: the defaults of the stages are subfolders of the install dir, overrides win.
+
+The default model is the constant `DEFAULT_MODEL`, so the name `model_v2.pt` is written
+in exactly one place: the config, the selftest of the build and the catalogues are checked
+against the constant, and a script that keeps an old name fails a test.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
+import yaml
 
 from yofunscripter.config import paths as config_paths
+from yofunscripter.config.constants import DEFAULT_MODEL, MODELS_DIR
+from yofunscripter.config.settings import Settings
+from yofunscripter.locales import CATALOG
 from yofunscripter.pipeline import funscript_common, paths, scenedetect_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +33,7 @@ def test_defaults_are_relative_to_the_install_dir(tmp_path):
     assert lay.scripts_dir == tmp_path / "scripts"
     assert lay.result_dir == tmp_path / "result"
     assert lay.work_dir == tmp_path / "work"
-    assert lay.model_path.name == "best.pt"
+    assert lay.model_path.name == DEFAULT_MODEL
 
 
 def test_overrides_win(tmp_path):
@@ -131,8 +140,8 @@ def test_a_missing_bundled_binary_never_becomes_a_name_of_path(tmp_path, monkeyp
 
 def test_model_path_resolves_relative_weights():
     paths.configure(root=ROOT)
-    cfg = {"weights": "models/best.pt"}
-    assert paths.model_path(cfg) == ROOT / "models" / "best.pt"
+    cfg = {"weights": f"{MODELS_DIR}/{DEFAULT_MODEL}"}
+    assert paths.model_path(cfg) == ROOT / MODELS_DIR / DEFAULT_MODEL
 
 
 def test_model_path_keeps_absolute_weights(tmp_path):
@@ -143,3 +152,41 @@ def test_model_path_keeps_absolute_weights(tmp_path):
 
 def test_layout_is_cached_until_configured():
     assert paths.layout() is paths.layout()
+
+
+def test_the_config_weights_are_the_default_model():
+    """`weights:` of configs/funscript.yaml is the model of the constant, not an old name."""
+    cfg = yaml.safe_load(paths.funscript_config().read_text(encoding="utf-8-sig"))
+    assert cfg["weights"] == f"{MODELS_DIR}/{DEFAULT_MODEL}"
+
+
+def test_both_models_of_the_build_exist():
+    """The build ships the default model and the model the settings offer next to it."""
+    for name in (DEFAULT_MODEL, "model_v1.pt"):
+        assert (ROOT / MODELS_DIR / name).is_file(), name
+
+
+def test_the_selftest_checks_the_default_model():
+    """`tools/selftest.py` loads the model of the constant, so a build without it fails there."""
+    text = (ROOT / "tools" / "selftest.py").read_text(encoding="utf-8-sig")
+    assert DEFAULT_MODEL in text
+
+
+def test_the_settings_name_the_default_model():
+    """The tooltip and the placeholder name the model of the constant in both languages."""
+    for lang in CATALOG:
+        assert "{model}" in CATALOG[lang]["model_default"], f"{lang}:model_default"
+        tip = CATALOG[lang]["model_tip"]
+        assert "{bundled}" in tip and DEFAULT_MODEL in tip, f"{lang}:model_tip"
+
+
+def test_empty_model_is_the_model_of_the_build(tmp_path, monkeypatch):
+    """An empty field (the «Default model» button) is the bundled `model_v2.pt`; a path the
+    user typed wins over it, and the same empty field is what `install_layout` applies."""
+    _isolated_dirs(monkeypatch, tmp_path)
+    bundled = tmp_path / "res" / MODELS_DIR / DEFAULT_MODEL
+    assert config_paths.app_layout(Settings()).model_path == bundled
+    assert config_paths.app_layout(Settings(model_path=str(tmp_path / "my_model.pt"))) \
+        .model_path == tmp_path / "my_model.pt"
+    lay = config_paths.install_layout(Settings())
+    assert lay.model_path == bundled

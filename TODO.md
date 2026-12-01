@@ -140,6 +140,21 @@ State of the project, in the order of what is left.
   lazy imports of stage 2 (`import torch`, `from ultralytics import YOLO`) are complete
   in the packaged build.
 
+- **The models of the build: `model_v2.pt` is the default.** `best.pt` is gone; `models/`
+  ships `model_v2.pt` (default) and `model_v1.pt`. The name is written once, as
+  `MODELS_DIR` + `DEFAULT_MODEL` in `config/constants.py`, and the places that name a model
+  are checked against it: `configs/funscript.yaml` (`weights: models/model_v2.pt`), the
+  layout defaults (`pipeline/paths.py`, `config/paths.py`), `tools/selftest.py` (loads
+  **every** `models/*.pt` and fails the build when `model_v2.pt` is missing), and the
+  catalogues: `model_default` and `model_tip` name `model_v2.pt` in EN and RU. The GUI keeps
+  one field: **Browse** opens the folder of the build so both models are seen, an empty field
+  is the default, **Default model** writes the empty field; a model file that is not on the
+  disk stops stage 2 with the message naming the path. `pytest` is 124 passed, and `best.pt`
+  is left only in the entries above, which measure the builds of `v1.0.0`-`v1.1.0`.
+  **Not measured yet:** the CUDA build and `dist\selftest\selftest.exe` on the two models,
+  and stage 2 on real clips with `model_v1.pt` and with `model_v2.pt` (`model_version` of the
+  report is the sha1 of the weights, so the two runs print different versions).
+
 ## Left
 
 - **The new cut and merge on real video.** Stage 1 writes normalized clips (target fps,

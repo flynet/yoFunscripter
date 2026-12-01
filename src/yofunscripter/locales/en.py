@@ -96,9 +96,9 @@ TEXTS = {
     "device_cpu": "CPU",
     "device_cuda": "CUDA",
     "model": "YOLO model",
-    "model_default": "Default: {path}",
+    "model_default": "Default: {model}",
     "model_reset": "Default model",
-    "model_bundled": "bundled default",
+    "model_bundled": "the bundled model {model}",
     "force": "Do it again (recompute finished files)",
     "no_check": "Skip the checks of the result",
     "apply": "Apply",
@@ -108,8 +108,10 @@ TEXTS = {
                    "result on any machine.",
     "device_tip": "Where YOLO computes the movement track. Auto = GPU when there is one; "
                   "CPU = only the processor; CUDA = require the GPU.",
-    "model_tip": "The YOLO weights file (.pt) used for the track. An empty field = the model "
-                 "of the build, the same as in yolo.",
+    "model_tip": "The YOLO weights file (.pt) used for the track. An empty field = {bundled}; "
+                 "«Default model» returns it, «Browse» opens the folder of the build, where "
+                 "model_v2.pt and model_v1.pt live. Changing the model does not make a "
+                 "finished .funscript stale: recompute it with «Do it again».",
     "force_tip": "Finished files are ignored: the scenes are cut again and the .funscript "
                  "files are recomputed. Needed when the clips changed.",
     "no_check_tip": "The merged movie and track are not checked after writing. The check "

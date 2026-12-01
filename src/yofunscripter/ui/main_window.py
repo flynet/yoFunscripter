@@ -322,6 +322,7 @@ class MainWindow(QMainWindow):
             restart_application(app)
 
     def _reset_model(self) -> None:
+        """«Default model»: the field becomes empty, which is the model of the build."""
         self.panel.model.setText("")
 
     def _save(self) -> None:

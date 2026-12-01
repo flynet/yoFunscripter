@@ -22,9 +22,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from yofunscripter.config.constants import (APP_NAME, BUNDLED_DIR, DEFAULT_RESULT_DIR,
-                                            DEFAULT_SCENES_DIR, DEFAULT_SCRIPTS_DIR,
-                                            DEFAULT_WORK_DIR)
+from yofunscripter.config.constants import (APP_NAME, BUNDLED_DIR, DEFAULT_MODEL,
+                                            DEFAULT_RESULT_DIR, DEFAULT_SCENES_DIR,
+                                            DEFAULT_SCRIPTS_DIR, DEFAULT_WORK_DIR, MODELS_DIR)
 from yofunscripter.pipeline.no_window import run as run_bg
 from yofunscripter.pipeline.paths import Layout, configure, resource_root
 
@@ -157,7 +157,8 @@ def app_layout(settings) -> Layout:
     An empty string in the settings means the default folder relative to the install dir,
     so the defaults of the spec (`./scenes`, `./scripts`, `./result`) work from the first
     start, and a user who chose his own folders keeps them. Stage 1 has no default input:
-    the user must pick the source folder.
+    the user must pick the source folder. An empty model path is the bundled model
+    `models/model_v2.pt`; «Default model» in the settings writes that empty string.
     """
     root = data_root()
     resources = resource_dir()
@@ -173,7 +174,7 @@ def app_layout(settings) -> Layout:
         result_dir=pick(settings.merge_out, DEFAULT_RESULT_DIR),
         work_dir=root / DEFAULT_WORK_DIR,
         model_path=Path(settings.model_path) if settings.model_path
-        else resources / "models" / "best.pt",
+        else resources / MODELS_DIR / DEFAULT_MODEL,
         ffmpeg_bin=_bundled("ffmpeg.exe"),
         ffprobe_bin=_bundled("ffprobe.exe"),
     )

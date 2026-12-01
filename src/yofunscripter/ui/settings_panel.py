@@ -40,6 +40,9 @@ class SettingsPanel(QWidget):
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
+        #: The model of the build: the empty field of the settings runs it, and «Browse»
+        #: opens the folder where it and `model_v1.pt` lie, so the user sees both.
+        self.default_model = default_model
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
         grid = QGridLayout()
@@ -91,8 +94,9 @@ class SettingsPanel(QWidget):
         row += 1
 
         self.model = QLineEdit(settings.model_path)
-        self.model.setPlaceholderText(tr("model_default", path=default_model))
-        self.model.setToolTip(tr("model_tip"))
+        # the placeholder names the model of the build, not its long `_internal` path
+        self.model.setPlaceholderText(tr("model_default", model=default_model.name))
+        self.model.setToolTip(tr("model_tip", bundled=tr("model_bundled", model=default_model.name)))
         self.model.textChanged.connect(self._show_model)
         grid.addWidget(QLabel(tr("model")), row, 0)
         grid.addWidget(self.model, row, 1)
@@ -103,7 +107,8 @@ class SettingsPanel(QWidget):
         # «Reset» is the other half of the same field, so it rides the same row
         self.reset_model = QPushButton(tr("model_reset"))
         self.reset_model.setObjectName("browse")
-        self.reset_model.setToolTip(tr("model_tip"))
+        self.reset_model.setToolTip(tr("model_tip",
+                                       bundled=tr("model_bundled", model=default_model.name)))
         grid.addWidget(self.reset_model, row, 3)
         row += 1
 
@@ -160,9 +165,10 @@ class SettingsPanel(QWidget):
         self._refresh_restart()
 
     def _show_model(self, text: str) -> None:
-        """The tooltip of the model field: the path the user typed, the hint when the
-        field is empty and the bundled model is the default."""
-        self.model.setToolTip(text if text else tr("model_tip"))
+        """The tooltip of the model field: the path the user typed, the hint naming the
+        model of the build when the field is empty."""
+        tip = tr("model_tip", bundled=tr("model_bundled", model=self.default_model.name))
+        self.model.setToolTip(text if text else tip)
 
     def _refresh_restart(self) -> None:
         """«Restart» is enabled when the chosen language is not the running language."""
@@ -180,9 +186,16 @@ class SettingsPanel(QWidget):
         self.no_check.setChecked(self.settings.no_check)
 
     def pick_model(self) -> None:
-        """Weights of YOLO: the `.pt` file the user chooses, `""` is the bundled model."""
-        start = self.model.text().strip() or str(Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, tr("model"), start,
+        """Weights of YOLO: the `.pt` file the user chooses, `""` is the model of the build.
+
+        The dialog opens on the folder of the build when the field is empty, so the models
+        that ship with the program (`model_v2.pt`, `model_v1.pt`) are the first thing the
+        user sees; a machine with its own weights keeps the folder the field names.
+        """
+        typed = self.model.text().strip()
+        models_dir = self.default_model.parent
+        start = Path(typed) if typed else (models_dir if models_dir.is_dir() else Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, tr("model"), str(start),
                                               "YOLO weights (*.pt);;All files (*)")
         if path:
             self.model.setText(path)
