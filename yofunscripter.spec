@@ -3,8 +3,8 @@
 
 One directory build: `dist/yoFunscripter/yoFunscripter.exe` with `_internal`, the static
 `bin/ffmpeg.exe` and `bin/ffprobe.exe` of `tools/ffmpeg` (inside `_internal/bin`, the
-`_MEIPASS` the app resolves), the YOLO weights of `models/` (`model_v2.pt` is the default,
-`model_v1.pt` is the other model the settings offer) and the `configs/` of the
+`_MEIPASS` the app resolves), the YOLO weights of `models/` (`model_v3.pt` is the default,
+`model_v2.pt` and `model_v1.pt` are the models the settings offer) and the `configs/` of the
 pipeline. Torch, ultralytics, cv2 and scenedetect are collected whole: the tracking loop
 imports them at runtime, and a missing submodule is a window that says "no module named
 ...".
@@ -46,8 +46,8 @@ for _name in ("ffmpeg.exe", "ffprobe.exe"):
 
 # The config files and the YOLO weights of the app: the pipeline resolves them through the
 # resource dir (`sys._MEIPASS`), so they are shipped inside `_internal`. The whole `models/`
-# folder travels: `model_v2.pt` is the default and `model_v1.pt` is the model the settings
-# offer, so a user picks between them without copying a file into the install.
+# folder travels: `model_v3.pt` is the default and `model_v2.pt`, `model_v1.pt` are the models
+# the settings offer, so a user picks between them without copying a file into the install.
 datas.append((os.path.join(app_dir, "configs"), "configs"))
 datas.append((os.path.join(app_dir, "models"), "models"))
 icon_path = os.path.join(app_dir, "assets", "icon.ico")

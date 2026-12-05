@@ -12,9 +12,10 @@ build and loads **every** weight of `models/`, so the same failure prints on the
 
 It builds the same packages as `yofunscripter.spec` (`collect_all` of ultralytics,
 scenedetect, cv2, numpy, yaml, httpx) with no Qt, so the check is fast and reads one
-line: `OK`. The settings list the models of the build (`model_v2.pt` is the default,
-`model_v1.pt` is the other one), so a model that ultralytics cannot read, or a model that
-the build did not ship, is a failure here, not a stage that dies on the first clip.
+line: `OK`. The settings list the models of the build (`model_v3.pt` is the default,
+`model_v2.pt` and `model_v1.pt` are the other ones), so a model that ultralytics cannot read,
+or a model that the build did not ship, is a failure here, not a stage that dies on the first
+clip.
 """
 import sys
 from pathlib import Path
@@ -28,7 +29,7 @@ import yaml
 from ultralytics import YOLO
 
 models_dir = Path(sys._MEIPASS) / "models"
-default = models_dir / "model_v2.pt"
+default = models_dir / "model_v3.pt"
 if not default.is_file():
     print("MISSING the default model", default)
     sys.exit(1)

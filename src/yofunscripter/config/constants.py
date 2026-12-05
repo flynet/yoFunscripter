@@ -37,10 +37,11 @@ DEFAULT_WORK_DIR = "work"
 BUNDLED_DIR = "bin"
 
 #: YOLO weights shipped into the build, and the one the app runs when the settings have none.
-#: `model_v2.pt` is the default; `model_v1.pt` stays in the build so the user can pick it in
-#: the settings without copying a file, and any other `.pt` is picked by its absolute path.
+#: `model_v3.pt` is the default; `model_v2.pt` and `model_v1.pt` stay in the build so the user
+#: can pick them in the settings without copying a file, and any other `.pt` is picked by its
+#: absolute path.
 MODELS_DIR = "models"
-DEFAULT_MODEL = "model_v2.pt"
+DEFAULT_MODEL = "model_v3.pt"
 
 #: Stage 2/3 pattern of clips.
 DEFAULT_CLIP_PATTERN = "*.mp4"

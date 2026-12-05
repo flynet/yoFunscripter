@@ -1,6 +1,6 @@
 """Layout: the defaults of the stages are subfolders of the install dir, overrides win.
 
-The default model is the constant `DEFAULT_MODEL`, so the name `model_v2.pt` is written
+The default model is the constant `DEFAULT_MODEL`, so the name `model_v3.pt` is written
 in exactly one place: the config, the selftest of the build and the catalogues are checked
 against the constant, and a script that keeps an old name fails a test.
 """
@@ -160,9 +160,9 @@ def test_the_config_weights_are_the_default_model():
     assert cfg["weights"] == f"{MODELS_DIR}/{DEFAULT_MODEL}"
 
 
-def test_both_models_of_the_build_exist():
-    """The build ships the default model and the model the settings offer next to it."""
-    for name in (DEFAULT_MODEL, "model_v1.pt"):
+def test_the_models_of_the_build_exist():
+    """The build ships the default model and the two models the settings offer next to it."""
+    for name in (DEFAULT_MODEL, "model_v2.pt", "model_v1.pt"):
         assert (ROOT / MODELS_DIR / name).is_file(), name
 
 
@@ -181,7 +181,7 @@ def test_the_settings_name_the_default_model():
 
 
 def test_empty_model_is_the_model_of_the_build(tmp_path, monkeypatch):
-    """An empty field (the «Default model» button) is the bundled `model_v2.pt`; a path the
+    """An empty field (the «Default model» button) is the bundled `model_v3.pt`; a path the
     user typed wins over it, and the same empty field is what `install_layout` applies."""
     _isolated_dirs(monkeypatch, tmp_path)
     bundled = tmp_path / "res" / MODELS_DIR / DEFAULT_MODEL

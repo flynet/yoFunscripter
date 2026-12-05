@@ -41,7 +41,7 @@ class SettingsPanel(QWidget):
         super().__init__(parent)
         self.settings = settings
         #: The model of the build: the empty field of the settings runs it, and «Browse»
-        #: opens the folder where it and `model_v1.pt` lie, so the user sees both.
+        #: opens the folder where it and the other shipped models lie, so the user sees them.
         self.default_model = default_model
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
@@ -189,8 +189,9 @@ class SettingsPanel(QWidget):
         """Weights of YOLO: the `.pt` file the user chooses, `""` is the model of the build.
 
         The dialog opens on the folder of the build when the field is empty, so the models
-        that ship with the program (`model_v2.pt`, `model_v1.pt`) are the first thing the
-        user sees; a machine with its own weights keeps the folder the field names.
+        that ship with the program (`model_v3.pt`, `model_v2.pt`, `model_v1.pt`) are the
+        first thing the user sees; a machine with its own weights keeps the folder the field
+        names.
         """
         typed = self.model.text().strip()
         models_dir = self.default_model.parent

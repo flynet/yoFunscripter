@@ -15,8 +15,8 @@ r"""Batch: клипы -> sidecar `.funscript` + отчёт `runs/funscript/summa
 Модель загружается один раз на весь прогон (замер: инференс 0.024 с на кадр @imgsz 1024,
 RTX 4060; клип 5.1 с = 3.2-4.2 с).
 
-model_version = sha1 весов: в настройках выбирают model_v1.pt, model_v2.pt или свою модель,
-поэтому версия весов пишется в каждую строку отчёта.
+model_version = sha1 весов: в настройках выбирают model_v1.pt, model_v2.pt, model_v3.pt
+или свою модель, поэтому версия весов пишется в каждую строку отчёта.
 """
 from __future__ import annotations
 

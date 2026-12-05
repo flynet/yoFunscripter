@@ -26,9 +26,9 @@ carries no word **Console**. **Help** opens the issues page of this repository, 
 
 - Windows 10/11 x64. FFmpeg and FFprobe are bundled, and the program uses only that copy:
   the `ffmpeg` of the machine is never started, even when one is in `PATH`.
-- The YOLO models `model_v2.pt` (the default) and `model_v1.pt` are bundled in
-  `_internal\models`; an empty model field runs `model_v2.pt`. **Browse** picks any `.pt`
-  file of the machine, **Default model** returns `model_v2.pt`.
+- The YOLO models `model_v3.pt` (the default), `model_v2.pt` and `model_v1.pt` are bundled
+  in `_internal\models`; an empty model field runs `model_v3.pt`. **Browse** picks any `.pt`
+  file of the machine, **Default model** returns `model_v3.pt`.
 
 ## Install
 
@@ -49,7 +49,7 @@ SHA-256 and runs it silently.
 ## Use
 
 **Settings** — language (English default, Russian), colour scheme (neon default), jobs,
-threads, device (`auto` / `cpu` / `cuda`), model file (empty = `model_v2.pt`; **Default
+threads, device (`auto` / `cpu` / `cuda`), model file (empty = `model_v3.pt`; **Default
 model** returns it). They are applied by **Save** (written to
 `%APPDATA%\YoFunscripter\settings.json`); **Revert** takes the saved values back,
 **Restart** restarts the app so the language and the scheme are applied. A finished

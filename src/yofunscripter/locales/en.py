@@ -110,8 +110,8 @@ TEXTS = {
                   "CPU = only the processor; CUDA = require the GPU.",
     "model_tip": "The YOLO weights file (.pt) used for the track. An empty field = {bundled}; "
                  "«Default model» returns it, «Browse» opens the folder of the build, where "
-                 "model_v2.pt and model_v1.pt live. Changing the model does not make a "
-                 "finished .funscript stale: recompute it with «Do it again».",
+                 "model_v3.pt, model_v2.pt and model_v1.pt live. Changing the model does not "
+                 "make a finished .funscript stale: recompute it with «Do it again».",
     "force_tip": "Finished files are ignored: the scenes are cut again and the .funscript "
                  "files are recomputed. Needed when the clips changed.",
     "no_check_tip": "The merged movie and track are not checked after writing. The check "

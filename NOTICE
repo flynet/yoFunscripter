@@ -31,7 +31,8 @@ Third-party components
   x64 GPL build of the FFmpeg project, https://ffmpeg.org/. The build is
   distributed under the GPLv2+; the source of the binaries is
   https://github.com/BtbN/FFmpeg-Builds
-- Ultralytics YOLO and the bundled models models/model_v2.pt (default) and
-  models/model_v1.pt — AGPL-3.0, https://github.com/ultralytics/ultralytics
+- Ultralytics YOLO and the bundled models models/model_v3.pt (default),
+  models/model_v2.pt and models/model_v1.pt — AGPL-3.0,
+  https://github.com/ultralytics/ultralytics
 - PySceneDetect — BSD-3-Clause, https://www.scenedetect.com/
 - OpenCV, NumPy, PyYAML, httpx, packaging — their respective licenses.

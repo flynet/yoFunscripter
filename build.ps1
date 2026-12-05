@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File build.ps1 -Cuda     # GPU build for a CUDA box
 #
 # Output: dist\yoFunscripter\ (the program with the static ffmpeg.exe and ffprobe.exe in
-# _internal\bin, models\model_v2.pt + models\model_v1.pt, configs\) and
+# _internal\bin, models\model_v3.pt + models\model_v2.pt + models\model_v1.pt, configs\) and
 # dist\install\YoFunscripter-Setup-<version>.exe with its .sha256 file. Run "uv sync"
 # first.
 #

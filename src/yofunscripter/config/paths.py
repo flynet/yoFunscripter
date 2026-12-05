@@ -158,7 +158,7 @@ def app_layout(settings) -> Layout:
     so the defaults of the spec (`./scenes`, `./scripts`, `./result`) work from the first
     start, and a user who chose his own folders keeps them. Stage 1 has no default input:
     the user must pick the source folder. An empty model path is the bundled model
-    `models/model_v2.pt`; «Default model» in the settings writes that empty string.
+    `models/model_v3.pt`; «Default model» in the settings writes that empty string.
     """
     root = data_root()
     resources = resource_dir()
