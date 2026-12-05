@@ -222,6 +222,26 @@ State of the project, in the order of what is left.
   classes 5 optional`, `model model_v3.pt 5550533 classes 5 default`,
   `gpu inference ok, detections 0`, `OK`.
 
+- **The release `v1.3.0`.** `build.ps1 -Cuda` writes `src\yofunscripter\_version.py` as `1.3.0`
+  from `git describe --tags` and produces `dist\install\YoFunscripter-Setup-1.3.0.exe` of
+  `1 896 247 848` bytes (`1808.4` MB) with SHA-256
+  `99dfd4cdd4987e35ba703db853f86a5fa7cd58c6caa30ccafefb0020f1cff529`. The tag `v1.3.0` is pushed
+  first, `tools\publish_release.ps1` creates the release (id `470235348`) from
+  `build\release-notes-1.3.0.md`, and `tools\publish_upload.ps1` answers `201` for
+  `YoFunscripter-Setup-1.3.0.exe` (asset `836381294`) and its `.sha256` (asset `836391988`). The
+  build is the CUDA one: `cudart64_12.dll` is in `_internal\torch\lib`, the venv has
+  `torch 2.14.1+cu126`, and the three weights of `5 550 533` bytes are in `_internal\models`. The
+  CI release build is `success`: its CPU installer stays an artifact and its last step finds the
+  CUDA installer in the release. The updater chain against the published release, measured
+  unauthenticated: `fetch_release()` → `1.3.0` (tag `v1.3.0`, date `2026-12-05`), `is_setup` True,
+  `has_installer` True, the asset size `1 896 247 848` equals the local file byte for byte, the
+  published `.sha256` is `99dfd4cdd4987e35ba703db853f86a5fa7cd58c6caa30ccafefb0020f1cff529`, the
+  digest of the local installer is the same and `verify()` is True,
+  `is_newer("1.2.0", "1.3.0")` True, `is_newer("1.3.0", "1.3.0")` False, and the app of `1.3.0`
+  asks for nothing: `is_newer("1.3.0", VERSION)` is False. **Not measured:** the stages inside the
+  packaged app, its install on a clean machine, and the model field of the packaged settings
+  showing `model_v3.pt` in the placeholder.
+
 ## Left
 
 - **The new cut and merge on real video.** Stage 1 writes normalized clips (target fps,
