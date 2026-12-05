@@ -215,8 +215,12 @@ State of the project, in the order of what is left.
 
   `pytest` is 124 passed: `tests/test_paths.py` guards `configs/funscript.yaml`,
   `tools/selftest.py`, both catalogues and the layout against `DEFAULT_MODEL`, and
-  `test_the_models_of_the_build_exist` checks the three weights. **Not measured yet:**
-  `dist\selftest\selftest.exe` of the build with three models, and the CUDA build of the release.
+  `test_the_models_of_the_build_exist` checks the three weights. The selftest of the frozen build
+  (`dist\selftest\selftest.exe`) prints the three weights and marks the default:
+  `torch 2.14.1+cu126 cuda available True cuda runtime 12.6`, `device NVIDIA GeForce RTX 4060
+  Laptop GPU`, `model model_v1.pt 5550533 classes 5 optional`, `model model_v2.pt 5550533
+  classes 5 optional`, `model model_v3.pt 5550533 classes 5 default`,
+  `gpu inference ok, detections 0`, `OK`.
 
 ## Left
 
