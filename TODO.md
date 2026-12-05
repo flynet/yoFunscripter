@@ -177,6 +177,47 @@ State of the project, in the order of what is left.
   bigger amplitude on `5` clips (`11 (6)-s005`: `143.8 px` against `98.5 px`). The default of the
   build, `model_v2.pt`, is the model that finds more and leaves less silence.
 
+- **The default of the build is `model_v3.pt`.** `models/` ships three weights of
+  `5 550 533` bytes: `model_v3.pt` (default), `model_v2.pt`, `model_v1.pt`; `model_v3.pt` is
+  the training run `exp024` of 2026-12-03 (`sha256 3d448e6c9cd08a8a465b0b19cfe1591343708d0c3b95d155237e208516736991`),
+  `model_v2.pt` is `exp023`, `model_v1.pt` is `exp021`. The three runs have the same args
+  (`113` keys of `args.yaml` are identical) and only the data grew: `6181` train images of
+  `26.11` are `7863` now, the val set is `1071` images where it was `854`, and the label files
+  were rewritten on `03.12`. So the metrics `exp024` printed at its own training
+  (`mAP50 0.865`, `mAP50-95 0.5832`, recall `0.811`) are not comparable with `exp023`, and the
+  three models were measured on **one** val set of `531` images and `1687` instances
+  (`imgsz 1024`, RTX 4060): `model_v1.pt` `P 0.9092 R 0.7616 mAP50 0.8364 mAP50-95 0.5740`;
+  `model_v2.pt` `0.8584 0.8055 0.8531 0.5800`; `model_v3.pt` `0.9112 0.8093 0.8680 0.5859` —
+  `model_v3.pt` is the best on all four, per class it wins `breasts` (`0.611`), `buttocks`
+  (`0.556`), `vulva` (`0.474`) and loses a little on `penis` (`0.539` against `0.547`) and `face`
+  (`0.750` against `0.755`). Inference is the same (`4.3` ms per image against `4.2`).
+
+  On `1133` sampled frames of the same ten clips (every 5th frame, `conf 0.20`, `imgsz 640`):
+  top confidence `model_v3.pt` `0.745` (`model_v2.pt` `0.781`), the box it steadies
+  (`IoU 0.668` against `0.665`), `2.15` detections per frame, and the strong detections
+  (`conf >= 0.40`) by class: `face 1571; breasts 331; buttocks 15; vulva 149; penis 377` against
+  `face 1610; breasts 270; buttocks 8; vulva 56; penis 398` of `model_v2.pt` — `model_v3.pt`
+  finds the rare classes `2.6` times more often. Its one weak clip is `11 (9)-s014`, where its
+  top confidence is `0.548` against `0.820` and it detects in `144` frames of `198` against `184`.
+
+  Stage 2 of a **64-clip** bench (`1037.6` s of video, stratified over `11 (5)`-`11 (9)`, clips
+  of `5-83` s, RTX 4060, GPU, force): `model_v3.pt` `3198` ticks, mean coverage `0.774`, mean
+  gap between beats `323` ms, `688` s, `54` clips written and `10` empty; `model_v2.pt` `3168`,
+  `0.764`, `381` ms, `655` s, `56` and `8`; `model_v1.pt` `3215`, `0.766`, `378` ms, `741` s,
+  `55` and `9`. `model_v3.pt` has the best mean coverage and the densest tempo, and a gap of
+  `1500 ms` or more between beats appears in `12` of its clips against `9` for `model_v2.pt` and
+  `7` for `model_v1.pt`: it is stronger on average and less reliable on the hard tail. Its
+  chosen track is the moving body part more often: `face 34, vulva 10, penis 5, breasts 3,
+  buttocks 3` against `face 41, vulva 6, penis 4, buttocks 3, breasts 2` of `model_v2.pt` and
+  `face 45` of `model_v1.pt`. `model_v3.pt` is `1.2%` slower than `model_v2.pt` when the CUDA
+  context is warm (`119.7` s against `118.3` s of the same ten clips); the `157.8` s measured
+  first was the cold start of the first run in the process, not the model.
+
+  `pytest` is 124 passed: `tests/test_paths.py` guards `configs/funscript.yaml`,
+  `tools/selftest.py`, both catalogues and the layout against `DEFAULT_MODEL`, and
+  `test_the_models_of_the_build_exist` checks the three weights. **Not measured yet:**
+  `dist\selftest\selftest.exe` of the build with three models, and the CUDA build of the release.
+
 ## Left
 
 - **The new cut and merge on real video.** Stage 1 writes normalized clips (target fps,
