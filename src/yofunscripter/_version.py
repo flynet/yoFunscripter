@@ -4,4 +4,4 @@
 it stays ``1.0.0``. The updater compares this value with the latest release.
 """
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
