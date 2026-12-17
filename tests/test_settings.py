@@ -15,6 +15,7 @@ def test_defaults(tmp_path):
     assert s.device == "auto"
     assert s.jobs == 1 and s.threads == 1
     assert s.min_waves == 3 and s.max_waves == 0
+    assert s.min_wave_rate == 0.0
     assert s.sort_mode == "tick_rate"
     # `""` is the model of the build, `models/` + DEFAULT_MODEL (see test_paths)
     assert s.model_path == ""
@@ -30,7 +31,7 @@ def test_clip_length_defaults(tmp_path):
 def test_roundtrip(tmp_path):
     path = tmp_path / "settings.json"
     s = Settings(language="ru", theme="pink", jobs=4, threads=8, device="cuda",
-                 min_waves=5, sort_mode="waves_desc", scenes_out="D:/clips",
+                 min_waves=5, min_wave_rate=1.5, sort_mode="waves_desc", scenes_out="D:/clips",
                  result_name="final", min_scene_seconds=3.0, max_scene_seconds=8.5)
     save_settings(s, path)
     loaded = load_settings(path)
@@ -42,7 +43,7 @@ def test_invalid_values_fall_back(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({
         "language": "de", "theme": "sepia", "device": "tpu",
-        "jobs": 0, "threads": 999, "min_waves": -4, "max_waves": -1,
+        "jobs": 0, "threads": 999, "min_waves": -4, "max_waves": -1, "min_wave_rate": -1,
         "sort_mode": "shuffle", "result_name": "   ",
         "pattern_scenes": "mp4", "pattern_clips": "",
         "min_scene_seconds": "ten", "max_scene_seconds": True,
@@ -55,6 +56,7 @@ def test_invalid_values_fall_back(tmp_path):
     assert s.jobs == 1
     assert s.threads == 64
     assert s.min_waves == 0 and s.max_waves == 0
+    assert s.min_wave_rate == 0.0
     assert s.sort_mode == "tick_rate"
     assert s.result_name == "result"
     assert s.pattern_scenes == "*.mp4" and s.pattern_clips == "*.mp4"

@@ -94,7 +94,8 @@ def load_config(path: Path | None = None) -> dict:
                  "project_decay_per_s", "project_amp_floor",
                 "min_amplitude_px", "min_coverage", "min_peaks", "prominence_ratio",
                 "min_interval_ms", "autocorr_min_ms", "autocorr_max_ms", "priority",
-                "out_dir", "range", "pos_binary", "min_waves", "max_waves", "source_dir",
+                "out_dir", "range", "pos_binary", "min_waves", "max_waves", "min_wave_rate",
+                "source_dir",
                 "result_dir", "result_name", "concat_dir", "target_width", "target_height",
                 "target_fps", "x264_crf", "x264_preset", "x264_gop", "audio_bitrate",
                 "audio_rate", "video_track_timescale", "ffmpeg_bin", "ffprobe_bin"):

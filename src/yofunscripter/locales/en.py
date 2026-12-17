@@ -45,6 +45,20 @@ TEXTS = {
     "open_folder_tip": "Open this folder in the file manager; an empty folder is created.",
     "start_tip": "Start this stage.",
     "cancel_tip": "Stop the stage that is running.",
+    "statistics": "Statistics",
+    "statistics_tip": "Summary of the clips in the merge folders: how many waves and waves "
+                      "per second each clip has, so «Min waves», «Max waves» and «Min waves "
+                      "per second» can be set from real numbers.",
+    "stats_title": "Clip statistics",
+    "stats_total": "Clips with tracks: {total} · empty tracks: {empty}",
+    "stats_empty": "No clips with fresh .funscript files in the merge folders.",
+    "stats_waves": "Clips by number of waves",
+    "stats_rate": "Waves per second: {lo} to {hi}, median {median}",
+    "stats_waves_col": "Waves",
+    "stats_rate_col": "Waves/s",
+    "stats_clips_col": "Clips",
+    "stats_hint": "«Min waves», «Max waves» and «Min waves per second» drop clips by these "
+                  "numbers; empty tracks are always dropped.",
 
     "min_scene_seconds": "Min clip, s",
     "max_scene_seconds": "Max clip, s",
@@ -58,28 +72,33 @@ TEXTS = {
 
     "min_waves": "Min waves",
     "max_waves": "Max waves",
+    "min_wave_rate": "Min waves per second",
     "sort_mode": "Order of clips",
     "result_name": "Result name",
     "pattern_clips": "Clip pattern",
     "min_waves_tip": "A wave is one full cycle of the device (0 → 100 → 0). Clips with fewer "
-                     "waves are counted for a scene as a whole: for a scene cut into parts it "
-                     "is the sum of the waves of all its parts. A scene with fewer waves does "
-                     "not go into the merge, none of its parts. 0 = take every scene.",
-    "max_waves_tip": "Scenes with more waves than this are not taken into the merge, whole, "
-                     "with all their parts. 0 = no upper limit.",
-    "sort_mode_tip": "Order of the clips in the merged movie. Each mode has its own tooltip. "
-                     "Parts of one scene (`video-s014_000`, `video-s014_001`) are never "
-                     "broken apart: the parts of a scene go in order, one after another.",
+                     "waves do not go into the merge. Counted for every cut clip on its own. "
+                     "0 = take every clip.",
+    "min_wave_rate_tip": "Density of the movement of a clip: waves per second (the waves "
+                         "of the clip / its length). Clips with a lower density do not go "
+                         "into the merge. The number of waves grows with the length of the "
+                         "clip, so «Min waves» lets a long nearly static clip through and "
+                         "drops a short active one; this threshold cuts calm clips whatever "
+                         "their length. 0 = take every clip.",
+    "max_waves_tip": "Clips with more waves than this do not go into the merge. "
+                     "0 = no upper limit.",
+    "sort_mode_tip": "Order of the clips in the merged movie. Every cut clip is a scene of "
+                     "the merge and is ordered on its own. Each mode has its own tooltip.",
     "result_name_tip": "Names of the finished files: {name}.mp4 and {name}.funscript.",
     "pattern_clips_tip": "Which files count as clips, for example *.mp4.",
     "sort_tick_rate": "By ticks per second (ascending)",
-    "sort_waves_asc": "By waves, ascending",
-    "sort_waves_desc": "By waves, descending",
+    "sort_waves_asc": "By waves per second (ascending)",
+    "sort_waves_desc": "By waves per second (descending)",
     "sort_keep": "Keep the order of names",
     "sort_random": "Random order",
     "sort_tick_rate_tip": "Density of movement (ticks per second), from calm clips to active ones.",
-    "sort_waves_asc_tip": "Number of waves, ascending: calm clips first.",
-    "sort_waves_desc_tip": "Number of waves, descending: active clips first.",
+    "sort_waves_asc_tip": "Density of movement (waves per second), from calm clips to active ones.",
+    "sort_waves_desc_tip": "Density of movement (waves per second), from active clips to calm ones.",
     "sort_keep_tip": "Order of the file names: input-s001, input-s002, …",
     "sort_random_tip": "Shuffled; every run gives a different order.",
 
@@ -168,8 +187,8 @@ TEXTS = {
                     "cut in one format — cut them again in stage 1 (if stage 1 says «skipped», "
                     "enable «Do it again»): {list}",
     "merge_locked": "{path} is locked by another process (player): close it and run again.",
-    "merge_selected": "Selected {kept} of {rows} clips (min waves {min_waves}, order "
-                      "{sort}): {names}",
+    "merge_selected": "Selected {kept} of {rows} clips (min waves {min_waves}, "
+                      "min waves per s {min_rate}, order {sort}): {names}",
     "merge_summary": "{name}: {ticks} ticks, {final_ms} ms, {rate} ticks/s, waves {waves} "
                      "({wave_rate} waves/s), {elapsed} s → {out}",
     "scripts_missing": "{clip}: no .funscript file in {dir}",
@@ -184,7 +203,7 @@ TEXTS = {
 
     # The console lines of the stages, in the language of the window.
     "status_cut": "cut",
-    "status_single": "one scene",
+    "status_single": "no clips",
     "status_skip": "skipped",
     "status_error": "error",
     "cut_cpu": "Cutting runs on the processor.",
@@ -200,7 +219,7 @@ TEXTS = {
                     "detect {detect} s, cut {cut} s{reason}",
     "stage1_collisions": "{count} videos in {dir} share one name: rename them so every clip "
                          "has its own name: {list}",
-    "stage1_summary": "Videos {videos}: cut {cut}, one scene {single}, skipped {skipped}, "
+    "stage1_summary": "Videos {videos}: cut {cut}, no clips {single}, skipped {skipped}, "
                       "errors {errors}, files {files}, {elapsed} s → {out}",
     "stage1_no_clips": "Nothing was written to {out}: {errors} of {videos} videos gave an "
                        "error, the clips are not in the folder.",

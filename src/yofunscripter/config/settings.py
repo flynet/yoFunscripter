@@ -33,6 +33,10 @@ DEFAULT_JOBS = 1
 DEFAULT_THREADS = 1
 DEFAULT_MIN_WAVES = 3
 DEFAULT_MAX_WAVES = 0
+#: Waves per second of a scene: 0 = no filter. The count of waves grows with the length of
+#: the scene, so `min_waves` keeps a long calm scene and drops a short active one; the
+#: density is the number that says how fast the scene moves.
+DEFAULT_MIN_WAVE_RATE = 0.0
 DEFAULT_RESULT_NAME = "result"
 DEFAULT_PATTERN = "*.mp4"
 #: Clip length of stage 1: a scene shorter than 3 s is not cut (stage 2 cannot build a
@@ -59,6 +63,8 @@ class Settings:
     #: Waves filter of stage 3: 0 = no filter.
     min_waves: int = DEFAULT_MIN_WAVES
     max_waves: int = DEFAULT_MAX_WAVES
+    #: Density filter of stage 3 (волн в секунду по сцене целиком): 0 = no filter.
+    min_wave_rate: float = DEFAULT_MIN_WAVE_RATE
     #: Order of the kept clips, the five modes of the merge.
     sort_mode: str = SORT_TICK_RATE
     #: Regenerate sidecars and re-encode segments (the `--force` of the CLI runs).
@@ -140,6 +146,7 @@ def load_settings(path: Path) -> Settings:
     settings.threads = max(1, min(64, int(settings.threads)))
     settings.min_waves = max(0, int(settings.min_waves))
     settings.max_waves = max(0, int(settings.max_waves))
+    settings.min_wave_rate = max(0.0, float(settings.min_wave_rate))
     settings.min_scene_seconds = max(0.0, min(MAX_SCENE_SECONDS_LIMIT,
                                               float(settings.min_scene_seconds)))
     settings.max_scene_seconds = max(0.0, min(MAX_SCENE_SECONDS_LIMIT,

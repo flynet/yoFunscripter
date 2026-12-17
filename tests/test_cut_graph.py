@@ -401,3 +401,23 @@ def test_parts_get_their_own_chunk_names(tmp_path: Path, repo_layout):
     assert sum(len(ch.rows) for ch in chunks) == len(clips)
     # each chunk stays under the max_outputs limit, so the command fits CreateProcess
     assert all(len(ch.rows) <= int(c["max_outputs"]) for ch in chunks)
+
+def test_no_cuts_gives_one_whole_scene_that_splits_by_max(monkeypatch, tmp_path):
+    """detect() with start_in_scene=True turns a cut-free video into one full scene, and
+    clip_rows splits it by max_scene_seconds (no min_scenes guard)."""
+    import scenedetect
+    from scenedetect.common import FrameTimecode
+    seen = {}
+
+    def fake_detect(path, detector, **kw):
+        seen.update(kw)
+        return [(FrameTimecode(0, 25.0), FrameTimecode(500, 25.0))]
+
+    monkeypatch.setattr(scenedetect, "detect", fake_detect)
+    c = cfg()
+    rows = sd.detect_scenes(tmp_path / "v.mp4", c)
+    assert seen.get("start_in_scene") is True
+    assert len(rows) == 1 and rows[0]["Start Frame"] == 1 and rows[0]["End Frame"] == 500
+    clips = sd.clip_rows(rows, {**c, "min_scene_seconds": 3.0, "max_scene_seconds": 10.0}, 25.0)
+    assert len(clips) == 2
+    assert all(cl["Length (frames)"] / 25.0 <= 10.0 for cl in clips)

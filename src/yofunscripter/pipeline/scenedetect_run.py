@@ -103,8 +103,9 @@ dts_time=-0.080000 (B-кадры). У эталона: time_base 1/30000, moov в
 AAC даёт аудио pts_time=-0.023220 (priming), ALAC — 0.000000.
 
 Идемпотентность: список сцен новее видео -> детект пропущен; нарезанных файлов ровно по
-числу сцен -> рез пропущен. min_scenes: видео с одной сценой не режется (5-сек клик =
-один план в 95% случаев). Отчёт runs/scenes/stats.csv пишется каждым прогоном и содержит
+числу сцен -> рез пропущен. Видео без склеек приходит одной сценой на весь файл
+(`start_in_scene=True`) и режется по `max_scene_seconds`, как любая другая сцена.
+Отчёт runs/scenes/stats.csv пишется каждым прогоном и содержит
 все посещённые видео, включая пропуски. Код 1, если хотя бы одно видео дало ошибку.
 """
 from __future__ import annotations
@@ -135,7 +136,7 @@ SCENES_CONFIG = ROOT / "configs" / "scenes.yaml"
 
 CFG_KEYS = ("ffmpeg", "ffprobe", "source_dir", "out_dir", "scenes_dir",
             "stats_dir", "pattern", "detector", "threshold", "bins", "min_scene_len",
-            "min_scenes", "min_scene_seconds", "max_scene_seconds", "crf",
+            "min_scene_seconds", "max_scene_seconds", "crf",
             "preset", "jobs", "name_template", "list_template", "head_frames",
             "tail_frames", "audio", "audio_codec", "audio_bitrate", "audio_rate",
             "audio_channels", "profile", "gop", "timescale", "faststart", "bframes",
@@ -686,7 +687,9 @@ def detect_scenes(video: Path, cfg: dict) -> list[dict]:
     """
     from scenedetect import detect
 
-    scenes = detect(str(video), make_detector(cfg))
+    # склеек нет -> одна сцена на весь файл, а не пустой список: иначе видео без склеек
+    # (один план) не резалось бы вовсе
+    scenes = detect(str(video), make_detector(cfg), start_in_scene=True)
     rows = []
     for i, sc in enumerate(scenes, 1):
         # scenedetect 0.7 даёт пару (start, end) FrameTimecode; Scene с атрибутами — 0.6
@@ -1100,11 +1103,12 @@ def plan_row(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path) -> dict:
     clips = clip_rows(rows, cfg, fps) if fps > 0 else rows
     out = produced(out_dir, stem)
     row["out_files"] = len(out)
-    row["detect"] = "нет" if (csv_path.is_file() and csv_path.stat().st_mtime >= video.stat().st_mtime) else "да"
+    row["detect"] = "нет" if (csv_path.is_file() and rows
+                              and csv_path.stat().st_mtime >= video.stat().st_mtime) else "да"
     sig_ok = (scenes_dir / f"{stem}-cut.sig").is_file() and \
         (scenes_dir / f"{stem}-cut.sig").read_text(encoding="utf-8").strip() == signature(cfg)
     row["cut"] = "нет" if (clips and len(out) == len(clips) and sig_ok) else (
-        "да" if len(rows) >= int(cfg["min_scenes"]) else "нет")
+        "да" if clips else "нет")
     return row
 
 
@@ -1134,8 +1138,10 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
             row["status"] = ST_SKIP
             row["reason"] = "cut-only: списка сцен нет"
             return row
-    elif a.force or not csv_path.is_file() or csv_path.stat().st_mtime < video.stat().st_mtime:
-        # список older = видео заменено (то же имя, новый mtime): детект обязателен
+    elif (a.force or not csv_path.is_file()
+          or csv_path.stat().st_mtime < video.stat().st_mtime or not scene_rows(csv_path)):
+        # список старше видео или пуст (старый детект без start_in_scene: склеек нет ->
+        # 0 сцен) -> детект обязателен
         rc, tail = run_detect(cfg, video, scenes_dir, on_phase)
         row["detect_s"] = round(time.time() - t0, 2)
         if rc != 0:
@@ -1147,12 +1153,6 @@ def process(video: Path, cfg: dict, out_dir: Path, scenes_dir: Path, a: argparse
     row["scenes"] = len(rows)
     if a.detect_only:
         row["status"] = ST_DETECT
-        return row
-
-    if len(rows) < int(cfg["min_scenes"]):
-        row["status"] = ST_SINGLE
-        row["out_files"] = 0
-        row["reason"] = f"сцен {len(rows)} < min_scenes {cfg['min_scenes']}"
         return row
 
     fps, pix_fmt = probe_video(cfg, video)
@@ -1363,7 +1363,7 @@ def main() -> None:
         det_part += f", bins {cfg['bins']}"
     print(f"видео {len(videos)}, out {out_dir}, списки {scenes_dir}, "
           f"{det_part}, min_scene_len {cfg['min_scene_len']}, "
-          f"min_scenes {cfg['min_scenes']}, crf {cfg['crf']}, preset {cfg['preset']}, "
+          f"crf {cfg['crf']}, preset {cfg['preset']}, "
           f"head {cfg['head_frames']}, tail {cfg['tail_frames']}, audio {cfg['audio']}, "
           f"jobs {jobs}")
 
@@ -1419,7 +1419,7 @@ def main() -> None:
     detect = sum(1 for r in rows if r["status"] == ST_DETECT)
     errors = sum(1 for r in rows if r["status"] == ST_ERROR)
     files = sum(int(r["out_files"]) for r in rows if str(r["out_files"]).isdigit())
-    print(f"\nвидео {len(rows)}: нарезано {cut}, одна сцена {single}, пропущено {skipped}, "
+    print(f"\nвидео {len(rows)}: нарезано {cut}, без клипов {single}, пропущено {skipped}, "
           f"списков {detect}, ошибок {errors}, файлов {files}, времени {d:.0f} с")
     print(f"отчёт: {stats_path}")
     if errors:

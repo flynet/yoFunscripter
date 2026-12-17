@@ -57,9 +57,11 @@ def build_sidecars(source: Path, pattern: str, force: bool, cfg_path: Path | Non
 
 
 def print_plan(kept: list[dict], rows: list[dict], result_dir: Path, name: str,
-              concat_dir: Path, min_waves: int, max_waves: int) -> None:
+              concat_dir: Path, min_waves: int, max_waves: int,
+              min_wave_rate: float = 0.0) -> None:
     print(f"отбор: {len(kept)} из {len(rows)} (min_waves {min_waves}, "
-          f"max_waves {max_waves if max_waves > 0 else 'inf'}), порядок по тикам/сек")
+          f"max_waves {max_waves if max_waves > 0 else 'inf'}, "
+          f"min_wave_rate {min_wave_rate if min_wave_rate > 0.0 else 'inf'}), порядок по тикам/сек")
     for r in kept:
         print(f"  {r['order']} {r['name']}: {r['tick_rate']} тиков/с, {r['wave_rate']} волн/с, "
               f"волн {r['waves']}, {r['ticks']} тиков, {r['duration_ms']} мс "
@@ -83,6 +85,8 @@ def main() -> None:
     p.add_argument("--name", default=None, help="имя финала (configs:result_name)")
     p.add_argument("--min-waves", type=int, default=None, help="перекрыть configs:min_waves")
     p.add_argument("--max-waves", type=int, default=None, help="перекрыть configs:max_waves")
+    p.add_argument("--min-wave-rate", type=float, default=None,
+                   help="перекрыть configs:min_wave_rate (волн в секунду по сцене, 0 = порога нет)")
     p.add_argument("--cfg", default=None)
     p.add_argument("--dry", action="store_true", help="план, ничего не писать")
     p.add_argument("--force", action="store_true", help="пересчитать sidecar и переэнкодить")
@@ -97,6 +101,7 @@ def main() -> None:
     name = a.name or str(cfg["result_name"])
     min_waves = int(cfg["min_waves"]) if a.min_waves is None else a.min_waves
     max_waves = int(cfg["max_waves"]) if a.max_waves is None else a.max_waves
+    min_wave_rate = float(cfg["min_wave_rate"]) if a.min_wave_rate is None else a.min_wave_rate
 
     if a.clean:
         removed, freed = clean_concat(concat_dir)
@@ -140,9 +145,9 @@ def main() -> None:
         print(f"sidecar'ов готово {len(ready)}, к генерации {len(todo)}, "
               f"из них заменённых клипов {len(replaced)}")
         if ready:
-            rows = select(ready, min_waves, max_waves)
+            rows = select(ready, min_waves, max_waves, min_wave_rate=min_wave_rate)
             print_plan([r for r in rows if r["status"] == "kept"], rows, result_dir,
-                       name, concat_dir, min_waves, max_waves)
+                       name, concat_dir, min_waves, max_waves, min_wave_rate)
         return
 
     if not a.skip_sidecars and todo:
@@ -155,12 +160,13 @@ def main() -> None:
     if not ready:
         raise SystemExit(f"сайдкар'ов нет: {', '.join(q.name for q in todo[:6])}")
 
-    rows = select(ready, min_waves, max_waves)
+    rows = select(ready, min_waves, max_waves, min_wave_rate=min_wave_rate)
     write_rows(ROOT / cfg["out_dir"] / "selection.csv", SELECTION_COLUMNS, rows)
     kept = [r for r in rows if r["status"] == "kept"]
     if not kept:
-        raise SystemExit(f"отобранных клипов нет (min_waves {min_waves})")
-    print_plan(kept, rows, result_dir, name, concat_dir, min_waves, max_waves)
+        raise SystemExit(f"отобранных клипов нет (min_waves {min_waves}, "
+                         f"min_wave_rate {min_wave_rate})")
+    print_plan(kept, rows, result_dir, name, concat_dir, min_waves, max_waves, min_wave_rate)
 
     t0 = time.time()
     summary: list[dict] = []

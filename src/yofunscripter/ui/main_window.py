@@ -31,6 +31,7 @@ from yofunscripter.pipeline.paths import Layout
 from yofunscripter.ui.progress_panel import ProgressPanel
 from yofunscripter.ui.settings_panel import SettingsPanel
 from yofunscripter.ui.stage_cards import merge_card, scenes_card, scripts_card
+from yofunscripter.ui.stats_dialog import StatsDialog
 from yofunscripter.ui.theme import apply_theme
 from yofunscripter.ui.widgets import ConsolePanel, fmt_time, set_row_floor
 from yofunscripter.update import checker
@@ -114,6 +115,7 @@ class MainWindow(QMainWindow):
         self.scenes_card.start.clicked.connect(self._start_scenes)
         self.scripts_card.start.clicked.connect(self._start_scripts)
         self.merge_card.start.clicked.connect(self._start_merge)
+        self.merge_card.before_start.clicked.connect(self._show_stats)
         for card in (self.scenes_card, self.scripts_card, self.merge_card):
             card.cancel.clicked.connect(self._cancel)
         self.panel.browse_model.clicked.connect(self.panel.pick_model)
@@ -129,6 +131,7 @@ class MainWindow(QMainWindow):
         self.scenes_card.extra.max_seconds.valueChanged.connect(self._sync_scenes)
         self.merge_card.extra.min_waves.valueChanged.connect(self._sync_merge)
         self.merge_card.extra.max_waves.valueChanged.connect(self._sync_merge)
+        self.merge_card.extra.min_wave_rate.valueChanged.connect(self._sync_merge)
         self.merge_card.extra.sort.currentIndexChanged.connect(self._sync_merge)
         self.merge_card.extra.name.textChanged.connect(self._sync_merge)
 
@@ -203,11 +206,21 @@ class MainWindow(QMainWindow):
             pattern=self.settings.pattern_clips,
             min_waves=self.merge_card.extra.min_waves.value(),
             max_waves=self.merge_card.extra.max_waves.value(),
+            min_wave_rate=self.merge_card.extra.min_wave_rate.value(),
             sort_mode=self.merge_card.extra.sort_mode(),
             force=self.settings.force, no_check=self.settings.no_check)
         self._launch(tr("stage_merge"), merge_stage.run,
                      funscript_stage.load_funscript_config(), opts, opts.clips_dir,
                      opts.out_dir, "unit_seconds")
+
+    def _show_stats(self) -> None:
+        """Statistics of the clips of the merge card: waves and waves per second."""
+        opts = merge_stage.MergeOptions(
+            clips_dir=self.merge_card.rows[0].path(),
+            scripts_dir=self.merge_card.rows[1].path(),
+            out_dir=self.merge_card.rows[2].path(),
+            pattern=self.settings.pattern_clips)
+        StatsDialog(merge_stage.clip_stats(opts), self).exec()
 
     def _launch(self, stage: str, fn, cfg: dict, opts, source: Path, out: Path,
                 unit_key: str) -> None:
@@ -292,6 +305,7 @@ class MainWindow(QMainWindow):
     def _sync_merge(self) -> None:
         self.settings.min_waves = self.merge_card.extra.min_waves.value()
         self.settings.max_waves = self.merge_card.extra.max_waves.value()
+        self.settings.min_wave_rate = self.merge_card.extra.min_wave_rate.value()
         self.settings.sort_mode = self.merge_card.extra.sort_mode()
         self.settings.result_name = self.merge_card.extra.name.text().strip() or "result"
         self._save()

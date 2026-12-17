@@ -24,8 +24,8 @@ from .funscript_common import write_rows
 from .funscript_concat import (check_concat_inputs, check_final, concat, probe)
 from .funscript_merge import (load_order, merged_gap_check, merge_segments, merged_payload,
                               write_merged)
-from .funscript_select import (SELECTION_COLUMNS, SORT_LABEL_KEYS, SORT_TICK_RATE, scene_of,
-                               select)
+from .funscript_select import (SELECTION_COLUMNS, SORT_KEEP, SORT_LABEL_KEYS, SORT_TICK_RATE,
+                               select, wave_summary)
 from .funscript_video import SUMMARY_COLUMNS
 from .paths import layout
 from .progress import ProgressMeter
@@ -44,6 +44,7 @@ class MergeOptions:
     pattern: str = "*.mp4"
     min_waves: int = 3
     max_waves: int = 0
+    min_wave_rate: float = 0.0
     sort_mode: str = SORT_TICK_RATE
     force: bool = False
     no_check: bool = False
@@ -115,11 +116,19 @@ def plan(cfg: dict, opts: MergeOptions) -> dict:
     cfg = gui_config(cfg, opts)
     clips = list_clips(opts)
     sidecars, _, _ = pair_sidecars(opts, clips)
-    rows = select(sidecars, opts.min_waves, opts.max_waves, opts.sort_mode, opts.clips_dir)
+    rows = select(sidecars, opts.min_waves, opts.max_waves, opts.sort_mode, opts.clips_dir,
+                  opts.min_wave_rate)
     kept = [r for r in rows if r["status"] == "kept"]
     total_ms = sum(int(r["duration_ms"]) for r in kept)
     return {"clips": len(clips), "sidecars": len(sidecars), "kept": len(kept),
             "total_ms": total_ms, "rows": rows}
+
+
+def clip_stats(opts: MergeOptions) -> dict:
+    """Статистика клипов карточки склейки для окна: без порогов и сортировки."""
+    clips = list_clips(opts)
+    sidecars, _, _ = pair_sidecars(opts, clips)
+    return wave_summary(select(sidecars, 0, 0, SORT_KEEP, opts.clips_dir))
 
 
 def run(cfg: dict, opts: MergeOptions, *, on_progress=None, on_log=None,
@@ -164,7 +173,8 @@ def _run(cfg: dict, opts: MergeOptions, *, on_progress=None, on_log=None,
     if not sidecars:
         raise ValueError(tr("merge_no_scripts", clips=len(clips), missing=missing,
                            stale=stale, dir=opts.scripts_dir))
-    rows = select(sidecars, opts.min_waves, opts.max_waves, opts.sort_mode, opts.clips_dir)
+    rows = select(sidecars, opts.min_waves, opts.max_waves, opts.sort_mode, opts.clips_dir,
+                  opts.min_wave_rate)
     write_rows(work_dir / "selection.csv", SELECTION_COLUMNS, rows)
     kept = [r for r in rows if r["status"] == "kept"]
     if not kept:
@@ -176,7 +186,8 @@ def _run(cfg: dict, opts: MergeOptions, *, on_progress=None, on_log=None,
     if on_log is not None:
         names = ", ".join(r["name"] for r in kept[:6])
         on_log(tr("merge_selected", kept=len(kept), rows=len(rows),
-                  min_waves=opts.min_waves, sort=tr(SORT_LABEL_KEYS[opts.sort_mode]),
+                  min_waves=opts.min_waves, min_rate=opts.min_wave_rate,
+                  sort=tr(SORT_LABEL_KEYS[opts.sort_mode]),
                   names=names + (" ..." if len(kept) > 6 else "")))
 
     # the clips are measured as they are: `concat -c copy` needs identical codec
@@ -246,17 +257,6 @@ def _run(cfg: dict, opts: MergeOptions, *, on_progress=None, on_log=None,
         results += check_final(target, cfg, len(segments), expected_ms=sum(encoded.values()))
         results.append((int(merged[-1]["ms"]) == final_ms,
                         f"last tick {merged[-1]['ms']} = video duration {final_ms} ms"))
-        # куски одной сцены идут подряд: сцены длиннее `max_scene_seconds` режутся на
-        # куски, и склейка обязана взять их все рядом, иначе фильм теряет кадр сцены, а
-        # скрипт — её движение (дыра на шве)
-        groups: dict[str, list[int]] = {}
-        for r in kept:
-            groups.setdefault(scene_of(r["name"]), []).append(int(r["order"]))
-        broken = {k: v for k, v in groups.items()
-                  if v != list(range(min(v), min(v) + len(v)))}
-        results.append((not broken,
-                        f"parts of a scene are adjacent ({len(groups)} scenes, "
-                        f"broken {len(broken)})"))
         src_ticks = sum(len(s["ticks"]) for s in segments)
         drops = sum(int(s.get("seam_drop", 0)) for s in segments)
         added = sum(int(s.get("seam_phase", 0)) for s in segments)

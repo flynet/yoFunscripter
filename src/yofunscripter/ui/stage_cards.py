@@ -37,7 +37,8 @@ class StageCard(QFrame):
     """One line of text, the folder rows with the stage buttons, the extra options."""
 
     def __init__(self, title: str, hint: str, tip: str, rows: list[DirRow],
-                 extra: QWidget | None, parent: QWidget | None = None) -> None:
+                 extra: QWidget | None, parent: QWidget | None = None,
+                 before_start: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("card")
         layout = QVBoxLayout(self)
@@ -67,6 +68,9 @@ class StageCard(QFrame):
                                    tr("cancel"), self)
         self.cancel.setObjectName("mediaDanger")
         self.cancel.setEnabled(False)          # the button is for a run that is going
+        self.before_start = before_start
+        if before_start is not None:
+            head.addWidget(before_start)
         head.addWidget(self.start)
         head.addWidget(self.cancel)
         layout.addLayout(head)
@@ -85,7 +89,8 @@ class MergeOptionsWidget(QWidget):
     """Waves filter, order of clips, result name: the merge card's own options."""
 
     def __init__(self, min_waves: int, max_waves: int, sort_mode: str,
-                 result_name: str, parent: QWidget | None = None) -> None:
+                 result_name: str, min_wave_rate: float = 0.0,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -103,6 +108,18 @@ class MergeOptionsWidget(QWidget):
         self.max_waves.setToolTip(tr("max_waves_tip"))
         grid.addWidget(QLabel(tr("max_waves")), 0, 2)
         grid.addWidget(self.max_waves, 0, 3)
+        # the density box is the length-independent twin of the count box: 10 = no upper
+        # limit, 1 decimal, the step is half a wave
+        self.min_wave_rate = QDoubleSpinBox()
+        self.min_wave_rate.setRange(0.0, 10.0)
+        self.min_wave_rate.setDecimals(1)
+        self.min_wave_rate.setSingleStep(0.5)
+        self.min_wave_rate.setValue(float(min_wave_rate))
+        self.min_wave_rate.setToolTip(tr("min_wave_rate_tip"))
+        rate_label = QLabel(tr("min_wave_rate"))
+        rate_label.setToolTip(tr("min_wave_rate_tip"))
+        grid.addWidget(rate_label, 1, 0)
+        grid.addWidget(self.min_wave_rate, 1, 1)
         self.sort = QComboBox()
         for mode in SORT_MODES:
             self.sort.addItem(tr(SORT_LABEL_KEYS[mode]), mode)
@@ -113,12 +130,12 @@ class MergeOptionsWidget(QWidget):
         self.sort.currentIndexChanged.connect(self._show_sort)
         sort_label = QLabel(tr("sort_mode"))
         sort_label.setToolTip(tr("sort_mode_tip"))
-        grid.addWidget(sort_label, 1, 0)
-        grid.addWidget(self.sort, 1, 1, 1, 3)
+        grid.addWidget(sort_label, 2, 0)
+        grid.addWidget(self.sort, 2, 1, 1, 3)
         self.name = QLineEdit(result_name)
         self.name_label = QLabel(tr("result_name"))
-        grid.addWidget(self.name_label, 2, 0)
-        grid.addWidget(self.name, 2, 1, 1, 3)
+        grid.addWidget(self.name_label, 3, 0)
+        grid.addWidget(self.name, 3, 1, 1, 3)
         self._show_name(self.name.text())
         self.name.textChanged.connect(self._show_name)
         set_row_floor(grid)
@@ -204,6 +221,9 @@ def merge_card(defaults: tuple[Path, Path, Path], settings) -> StageCard:
     rows[1].set_path(settings.merge_scripts_in)
     rows[2].set_path(settings.merge_out)
     extra = MergeOptionsWidget(settings.min_waves, settings.max_waves, settings.sort_mode,
-                               settings.result_name)
+                               settings.result_name, settings.min_wave_rate)
+    stats = QPushButton(tr("statistics"))
+    stats.setObjectName("browse")
+    stats.setToolTip(tr("statistics_tip"))
     return StageCard(tr("stage_merge"), tr("stage_merge_hint"), tr("stage_merge_tip"),
-                     rows, extra)
+                     rows, extra, before_start=stats)
