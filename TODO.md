@@ -242,6 +242,22 @@ State of the project, in the order of what is left.
   packaged app, its install on a clean machine, and the model field of the packaged settings
   showing `model_v3.pt` in the placeholder.
 
+- **The release `v1.4.0`.** `build.ps1 -Cuda` writes `src\yofunscripter\_version.py` as `1.4.0`
+  from `git describe --tags` and produces `dist\install\YoFunscripter-Setup-1.4.0.exe` of
+  `1 896 396 796` bytes (`1808.5` MB) with SHA-256
+  `eddb4fc3e84a48ce78a734778aa42607883aaeff7991e529629213f0abb3d8a8`. The tag `v1.4.0` is pushed
+  first, `tools\publish_release.ps1` creates the release (id `486953709`) from
+  `build\release-notes-1.4.0.md`, and `tools\publish_upload.ps1` answers `201` for
+  `YoFunscripter-Setup-1.4.0.exe` (asset `897742593`) and its `.sha256` (asset `897756376`). The
+  build is the CUDA one: `torch 2.14.1+cu126` and `torchvision 0.29.1+cu126` in the venv. The
+  CI release build is `success`: its CPU installer stays an artifact and its last step finds the
+  CUDA installer in the release. The updater chain against the published release: `fetch_release()`
+  gives `1.4.0` (tag `v1.4.0`), the asset size `1 896 396 796` equals the local file byte for
+  byte, the published `.sha256` is `eddb4fc3e84a48ce78a734778aa42607883aaeff7991e529629213f0abb3d8a8`,
+  the digest of the local installer is the same and `verify()` is True,
+  `is_newer("1.3.0", "1.4.0")` True and `is_newer("1.4.0", "1.4.0")` False. **Not measured:** the
+  stages inside the packaged app and its install on a clean machine.
+
 ## Left
 
 - **The new cut and merge on real video.** Stage 1 writes normalized clips (target fps,
